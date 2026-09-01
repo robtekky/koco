@@ -53,6 +53,26 @@ class FakeDevice:
         return self.device_books
 
 
+class CorruptingFakeDevice(FakeDevice):
+    def _put_file(
+        self,
+        stream,
+        path,
+        metadata,
+        start,
+        end,
+    ):
+        super()._put_file(
+            stream,
+            path,
+            metadata,
+            start,
+            end,
+        )
+
+        self.files[path] = "CORRUPTED"
+
+
 class FakeBook:
     def __init__(self, uuid, lpath):
         self.uuid = uuid
@@ -192,6 +212,68 @@ class TestWriteTextFile(unittest.TestCase):
         self.assertEqual(
             write["end"],
             1,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.device._create_sdbook",
+        side_effect=lambda device, path: FakeSDBook(
+            device.PREFIX,
+            path,
+        ),
+    )
+    def test_raises_when_remote_content_differs(
+        self,
+        create_sdbook,
+    ):
+        device = CorruptingFakeDevice()
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Device file verification failed",
+        ):
+            write_text_file(
+                device,
+                "test.lua",
+                "expected content",
+            )
+
+        create_sdbook.assert_called_once_with(
+            device,
+            "test.lua",
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.device.read_text_file",
+        return_value="Colección → áéíóú",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.device._create_sdbook",
+        side_effect=lambda device, path: FakeSDBook(
+            device.PREFIX,
+            path,
+        ),
+    )
+    def test_verifies_written_content(
+        self,
+        create_sdbook,
+        read_text_file_mock,
+    ):
+        device = FakeDevice()
+
+        write_text_file(
+            device,
+            "test.lua",
+            "Colección → áéíóú",
+        )
+
+        create_sdbook.assert_called_once_with(
+            device,
+            "test.lua",
+        )
+
+        read_text_file_mock.assert_called_once_with(
+            device,
+            "test.lua",
         )
 
 

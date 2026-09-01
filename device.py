@@ -74,9 +74,9 @@ def read_text_file(
 
 def _write_text_file(
     device,
-    path,
-    text,
-):
+    path: str,
+    text: str,
+) -> None:
     metadata = _create_sdbook(
         device,
         path,
@@ -91,13 +91,13 @@ def _write_text_file(
     )
 
 
-def _backup_path(index):
+def _backup_path(index: int) -> str:
     return f"{KOREADER_SETTINGS_PATH}{COLLECTION_BACKUP_PREFIX}{index}"
 
 
 def backup_collection_file(
     device,
-):
+) -> None:
     """
     Rotate the five historical backups of collection.lua and create a new
     .1 backup containing the current collection.lua.
@@ -149,7 +149,7 @@ def write_text_file(
     text: str,
 ) -> None:
     """
-    Write UTF-8 text to the connected device.
+    Write UTF-8 text to the connected device and verify the result.
     """
 
     _write_text_file(
@@ -157,6 +157,17 @@ def write_text_file(
         path,
         text,
     )
+
+    written_text = read_text_file(
+        device,
+        path,
+    )
+
+    if written_text != text:
+        raise RuntimeError(
+            f"Device file verification failed for {path!r}: "
+            "remote content differs from uploaded content"
+        )
 
 
 def build_device_book_index(

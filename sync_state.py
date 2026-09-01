@@ -4,12 +4,14 @@ from .models import (
     DeviceBook,
     Diff,
     KoreaderCollection,
+    KoreaderFile,
     ManagedBook,
+    ParsedCollection,
 )
 
 
 def build_koreader_state(
-    collections: dict[str, dict],
+    collections: dict[str, ParsedCollection],
 ) -> dict[str, KoreaderCollection]:
     """
     Convert parsed collection.lua data into the KOReader state used by
@@ -18,10 +20,10 @@ def build_koreader_state(
     The collection and book numeric indexes are preserved exactly.
     """
 
-    result = {}
+    result: dict[str, KoreaderCollection] = {}
 
     for collection_name, data in collections.items():
-        files = {}
+        files: dict[str, KoreaderFile] = {}
 
         for original_path, entry in data["files"].items():
             files[original_path] = {

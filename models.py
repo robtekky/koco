@@ -48,3 +48,8 @@ class DiffChange(TypedDict):
 
 
 Diff = dict[str, DiffChange]
+
+
+class ManagedCollections(TypedDict):
+    collections: set[str]
+    calibre_initialized: bool

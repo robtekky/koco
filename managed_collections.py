@@ -1,13 +1,15 @@
 import json
+from collections.abc import Iterable
 from io import BytesIO
 
 from .device import write_text_file
+from .models import ManagedCollections
 
 
 def read_managed_collections_file(
     device,
     path: str,
-):
+) -> ManagedCollections | None:
     output = BytesIO()
 
     try:
@@ -43,10 +45,10 @@ def read_managed_collections_file(
 
 def write_managed_collections_file(
     device,
-    path,
-    collections,
-    calibre_initialized,
-):
+    path: str,
+    collections: set[str],
+    calibre_initialized: bool,
+) -> None:
     data = {
         "calibre_initialized": calibre_initialized,
         "collections": sorted(
@@ -73,10 +75,10 @@ def write_managed_collections_file(
 
 def get_managed_collections(
     device,
-    path,
-    initial_collections,
-    excluded_collections,
-):
+    path: str,
+    initial_collections: Iterable[str],
+    excluded_collections: Iterable[str],
+) -> ManagedCollections:
     excluded_collections = set(excluded_collections)
 
     managed_data = read_managed_collections_file(
@@ -86,13 +88,13 @@ def get_managed_collections(
 
     if managed_data is not None:
         return {
-            "collections": (managed_data["collections"] - excluded_collections),
+            "collections": managed_data["collections"] - excluded_collections,
             "calibre_initialized": managed_data["calibre_initialized"],
         }
 
     managed_collections = set(initial_collections) - excluded_collections
 
-    managed_data = {
+    new_managed_data: ManagedCollections = {
         "collections": managed_collections,
         "calibre_initialized": False,
     }
@@ -100,8 +102,8 @@ def get_managed_collections(
     write_managed_collections_file(
         device,
         path,
-        managed_data["collections"],
-        managed_data["calibre_initialized"],
+        new_managed_data["collections"],
+        new_managed_data["calibre_initialized"],
     )
 
-    return managed_data
+    return new_managed_data
