@@ -3,6 +3,7 @@ from qt.core import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QListWidget,
     QPushButton,
     QVBoxLayout,
@@ -14,6 +15,26 @@ prefs = JSONConfig(
 )
 
 prefs.defaults["excluded_collections"] = []
+prefs.defaults["collection_column_name"] = "KOReader Collections"
+prefs.defaults["collection_column_created"] = False
+
+
+def get_collection_column_name() -> str:
+    column_name = str(prefs["collection_column_name"]).strip()
+
+    return column_name or "KOReader Collections"
+
+
+def is_collection_column_created() -> bool:
+    return bool(prefs["collection_column_created"])
+
+
+def mark_collection_column_created() -> None:
+    prefs["collection_column_created"] = True
+
+
+def reset_collection_column_created() -> None:
+    prefs["collection_column_created"] = False
 
 
 class ConfigWidget(QWidget):
@@ -21,6 +42,20 @@ class ConfigWidget(QWidget):
         super().__init__(parent)
 
         layout = QVBoxLayout(self)
+
+        layout.addWidget(
+            QLabel(
+                "Calibre column heading:",
+            ),
+        )
+
+        self.column_name = QLineEdit(
+            get_collection_column_name(),
+        )
+
+        layout.addWidget(
+            self.column_name,
+        )
 
         layout.addWidget(
             QLabel(
@@ -96,6 +131,11 @@ class ConfigWidget(QWidget):
             )
 
     def save_settings(self):
+        column_name = self.column_name.text().strip()
+
+        if column_name:
+            prefs["collection_column_name"] = column_name
+
         prefs["excluded_collections"] = sorted(
             {
                 self.collections.item(index).text().strip()

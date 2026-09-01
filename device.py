@@ -77,13 +77,16 @@ def _write_text_file(
     path: str,
     text: str,
 ) -> None:
+    encoded = text.encode("utf-8")
+    stream = BytesIO(encoded)
+
     metadata = _create_sdbook(
         device,
         path,
     )
 
     device._put_file(
-        BytesIO(text.encode("utf-8")),
+        stream,
         path,
         metadata,
         0,
@@ -125,7 +128,7 @@ def backup_collection_file(
         except Exception:  # noqa: BLE001, S112
             continue
 
-        _write_text_file(
+        write_text_file(
             device,
             target_path,
             existing_text,
@@ -136,10 +139,31 @@ def backup_collection_file(
         COLLECTION_PATH,
     )
 
-    _write_text_file(
+    write_text_file(
         device,
         _backup_path(1),
         collection_text,
+    )
+
+
+def restore_collection_backup(
+    device,
+) -> None:
+    """
+    Restore collection.lua from the newest verified backup.
+    """
+
+    backup_path = _backup_path(1)
+
+    backup_text = read_text_file(
+        device,
+        backup_path,
+    )
+
+    write_text_file(
+        device,
+        COLLECTION_PATH,
+        backup_text,
     )
 
 
@@ -148,10 +172,6 @@ def write_text_file(
     path: str,
     text: str,
 ) -> None:
-    """
-    Write UTF-8 text to the connected device and verify the result.
-    """
-
     _write_text_file(
         device,
         path,
@@ -165,7 +185,7 @@ def write_text_file(
 
     if written_text != text:
         raise RuntimeError(
-            f"Device file verification failed for {path!r}: "
+            f"Device file verification failed for {path}: "
             "remote content differs from uploaded content"
         )
 

@@ -1,0 +1,15 @@
+[project]
+name = "koreader-collections"
+version = "0.1.0"
+description = "Manage KOReader collections from Calibre easily"
+authors = [
+    { name = "Roberto V.", email = "robtekky@gmail.com" },
+]
+requires-python = ">=3.12,<4.0"
+
+[tool.pyright]
+extraPaths = ["../../../calibre/src"]
+exclude = ["tests"]
+
+[tool.ruff.lint]
+ignore = ["N999"]

@@ -88,7 +88,10 @@ class TestCollectionColumn(unittest.TestCase):
     def test_create_collection_column(self):
         db = FakeDB({})
 
-        create_collection_column(db)
+        create_collection_column(
+            db,
+            "KOReader Collections",
+        )
 
         self.assertEqual(
             db.created_columns,
@@ -96,6 +99,28 @@ class TestCollectionColumn(unittest.TestCase):
                 {
                     "label": "koreader_collections",
                     "name": "KOReader Collections",
+                    "datatype": "text",
+                    "is_multiple": True,
+                    "editable": True,
+                    "display": {},
+                }
+            ],
+        )
+
+    def test_create_collection_column_with_custom_name(self):
+        db = FakeDB({})
+
+        create_collection_column(
+            db,
+            "Colecciones de KOReader",
+        )
+
+        self.assertEqual(
+            db.created_columns,
+            [
+                {
+                    "label": "koreader_collections",
+                    "name": "Colecciones de KOReader",
                     "datatype": "text",
                     "is_multiple": True,
                     "editable": True,

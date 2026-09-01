@@ -2,11 +2,13 @@ import unittest
 from unittest.mock import patch
 
 from calibre_plugins.koreader_collections.device import (
+    COLLECTION_PATH,
     backup_collection_file,
     build_device_book_index,
     collection_book_path,
     get_koreader_device,
     read_text_file,
+    restore_collection_backup,
     write_text_file,
 )
 
@@ -35,19 +37,19 @@ class FakeDevice:
         start,
         end,
     ):
-        content = stream.getvalue().decode("utf-8")
+        text = stream.read().decode("utf-8")
 
         self.writes.append(
             {
                 "path": path,
-                "text": content,
+                "text": text,
                 "metadata": metadata,
                 "start": start,
                 "end": end,
             }
         )
 
-        self.files[path] = content
+        self.files[path] = text
 
     def books(self):
         return self.device_books
@@ -71,6 +73,32 @@ class CorruptingFakeDevice(FakeDevice):
         )
 
         self.files[path] = "CORRUPTED"
+
+
+class CorruptOnceFakeDevice(FakeDevice):
+    def __init__(self):
+        super().__init__()
+        self.corrupt_next_collection_write = True
+
+    def _put_file(
+        self,
+        stream,
+        path,
+        metadata,
+        start,
+        end,
+    ):
+        super()._put_file(
+            stream,
+            path,
+            metadata,
+            start,
+            end,
+        )
+
+        if path == COLLECTION_PATH and self.corrupt_next_collection_write:
+            self.files[path] = "CORRUPTED"
+            self.corrupt_next_collection_write = False
 
 
 class FakeBook:
@@ -169,6 +197,8 @@ class TestWriteTextFile(unittest.TestCase):
         self,
         create_sdbook,
     ):
+        _ = create_sdbook
+
         device = FakeDevice()
 
         write_text_file(
@@ -412,6 +442,8 @@ class TestBackupCollectionFile(unittest.TestCase):
         self,
         create_sdbook,
     ):
+        _ = create_sdbook
+
         device = FakeDevice()
 
         device.files["../../koreader/settings/collection.lua"] = "CURRENT"
@@ -454,6 +486,8 @@ class TestBackupCollectionFile(unittest.TestCase):
         self,
         create_sdbook,
     ):
+        _ = create_sdbook
+
         device = FakeDevice()
 
         device.files["../../koreader/settings/collection.lua"] = "CURRENT"
@@ -490,6 +524,99 @@ class TestBackupCollectionFile(unittest.TestCase):
         self.assertEqual(
             device.files["../../koreader/settings/collection.lua.calibre-plugin.5"],
             "BACKUP-4",
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.device._create_sdbook",
+        side_effect=lambda device, path: FakeSDBook(
+            device.PREFIX,
+            path,
+        ),
+    )
+    def test_aborts_before_collection_write_when_backup_verification_fails(
+        self,
+        create_sdbook,
+    ):
+        device = CorruptingFakeDevice()
+
+        device.files["../../koreader/settings/collection.lua"] = "ORIGINAL"
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Device file verification failed",
+        ):
+            backup_collection_file(
+                device,
+            )
+
+        self.assertEqual(
+            device.files["../../koreader/settings/collection.lua"],
+            "ORIGINAL",
+        )
+
+        self.assertEqual(
+            device.files["../../koreader/settings/collection.lua.calibre-plugin.1"],
+            "CORRUPTED",
+        )
+
+        create_sdbook.assert_called_once()
+
+    @patch(
+        "calibre_plugins.koreader_collections.device._create_sdbook",
+        side_effect=lambda device, path: FakeSDBook(
+            device.PREFIX,
+            path,
+        ),
+    )
+    def test_restores_collection_from_verified_backup(
+        self,
+        create_sdbook,
+    ):
+        device = CorruptOnceFakeDevice()
+
+        device.files[COLLECTION_PATH] = "ORIGINAL"
+
+        backup_collection_file(
+            device,
+        )
+
+        self.assertEqual(
+            device.files["../../koreader/settings/collection.lua.calibre-plugin.1"],
+            "ORIGINAL",
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Device file verification failed",
+        ):
+            write_text_file(
+                device,
+                COLLECTION_PATH,
+                "NEW CONTENT",
+            )
+
+        self.assertEqual(
+            device.files[COLLECTION_PATH],
+            "CORRUPTED",
+        )
+
+        restore_collection_backup(
+            device,
+        )
+
+        self.assertEqual(
+            device.files[COLLECTION_PATH],
+            "ORIGINAL",
+        )
+
+        self.assertEqual(
+            device.files["../../koreader/settings/collection.lua.calibre-plugin.1"],
+            "ORIGINAL",
+        )
+
+        self.assertEqual(
+            create_sdbook.call_count,
+            3,
         )
 
 

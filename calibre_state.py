@@ -72,10 +72,11 @@ def has_collection_column(
 
 def create_collection_column(
     db,
+    column_name: str,
 ) -> None:
     db.create_custom_column(
         label="koreader_collections",
-        name="KOReader Collections",
+        name=column_name,
         datatype="text",
         is_multiple=True,
         editable=True,

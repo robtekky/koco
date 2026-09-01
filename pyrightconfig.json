@@ -1,8 +1,0 @@
-{
-  "extraPaths": [
-    "../../../calibre/src"  // use your own calibre src path
-  ],
-  "exclude": [
-    "tests"
-  ],
-}
