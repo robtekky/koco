@@ -106,3 +106,11 @@ class ConfigWidget(QWidget):
             },
             key=str.casefold,
         )
+
+
+def get_excluded_collections():
+    return {
+        str(collection_name).strip()
+        for collection_name in prefs["excluded_collections"]
+        if str(collection_name).strip()
+    }

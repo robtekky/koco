@@ -43,6 +43,5 @@ report/
 .venv/
 .pdm-build/
 
-device_collections_test.zip
+*.zip
 *.bk
-pyrightconfig.json
