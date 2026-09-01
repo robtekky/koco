@@ -1,0 +1,108 @@
+from calibre.utils.config import JSONConfig
+from qt.core import (
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+prefs = JSONConfig(
+    "plugins/koreader_collections",
+)
+
+prefs.defaults["excluded_collections"] = []
+
+
+class ConfigWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        layout = QVBoxLayout(self)
+
+        layout.addWidget(
+            QLabel(
+                "KOReader collections to ignore:",
+            ),
+        )
+
+        self.collections = QListWidget(self)
+
+        for collection_name in sorted(
+            prefs["excluded_collections"],
+            key=str.casefold,
+        ):
+            self.collections.addItem(
+                collection_name,
+            )
+
+        layout.addWidget(
+            self.collections,
+        )
+
+        buttons = QHBoxLayout()
+
+        add_button = QPushButton("Add")
+        remove_button = QPushButton("Remove")
+
+        buttons.addWidget(add_button)
+        buttons.addWidget(remove_button)
+
+        layout.addLayout(buttons)
+
+        add_button.clicked.connect(
+            self.add_collection,
+        )
+
+        remove_button.clicked.connect(
+            self.remove_collection,
+        )
+
+    def add_collection(self):
+        text, ok = QInputDialog.getText(
+            self,
+            "Add excluded collection",
+            "Collection name:",
+        )
+
+        if not ok:
+            return
+
+        text = text.strip()
+
+        if not text:
+            return
+
+        existing = {
+            self.collections.item(index).text()
+            for index in range(
+                self.collections.count(),
+            )
+        }
+
+        if text in existing:
+            return
+
+        self.collections.addItem(
+            text,
+        )
+
+    def remove_collection(self):
+        for item in self.collections.selectedItems():
+            self.collections.takeItem(
+                self.collections.row(item),
+            )
+
+    def save_settings(self):
+        prefs["excluded_collections"] = sorted(
+            {
+                self.collections.item(index).text().strip()
+                for index in range(
+                    self.collections.count(),
+                )
+                if self.collections.item(index).text().strip()
+            },
+            key=str.casefold,
+        )
