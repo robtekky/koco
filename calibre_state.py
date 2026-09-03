@@ -98,29 +98,69 @@ def initialize_collection_values(
     are initialized.
     """
 
+    print(
+        "KOCO PHASE 2:",
+        "collections =",
+        len(collections),
+        "calibre_books =",
+        len(calibre_books),
+        "device_books =",
+        len(device_books),
+        "excluded =",
+        len(excluded_collections),
+        flush=True,
+    )
+
     device_filename_to_uuid: dict[str, str] = {}
 
     for uuid, data in device_books.items():
         filename = Path(data["lpath"]).name
 
-        # Preserve the previous behaviour when duplicate filenames exist:
-        # the first matching device book wins.
         device_filename_to_uuid.setdefault(
             filename,
             uuid,
         )
 
+    print(
+        "KOCO PHASE 2:",
+        "device filenames =",
+        len(device_filename_to_uuid),
+        flush=True,
+    )
+
     calibre_uuid_to_book_id: dict[str, int] = {
         book["uuid"]: book_id for book_id, book in calibre_books.items()
     }
 
+    print(
+        "KOCO PHASE 2:",
+        "calibre UUIDs =",
+        len(calibre_uuid_to_book_id),
+        flush=True,
+    )
+
     initial_values: dict[int, set[str]] = {}
 
+    total_files = 0
+    matched_device = 0
+    matched_calibre = 0
+
     for collection_name, collection_data in collections.items():
+        if collection_name not in excluded_collections:
+            print(
+                "KOCO PHASE 2 COLLECTION:",
+                repr(collection_name),
+                "files =",
+                repr(collection_data["files"]),
+                flush=True,
+            )
+
         if collection_name in excluded_collections:
             continue
 
         for relative_path in collection_data["files"]:
+            total_files += 1
+
             filename = Path(relative_path).name
 
             matching_uuid = device_filename_to_uuid.get(
@@ -130,6 +170,8 @@ def initialize_collection_values(
             if matching_uuid is None:
                 continue
 
+            matched_device += 1
+
             book_id = calibre_uuid_to_book_id.get(
                 matching_uuid,
             )
@@ -137,10 +179,25 @@ def initialize_collection_values(
             if book_id is None:
                 continue
 
+            matched_calibre += 1
+
             initial_values.setdefault(
                 book_id,
                 set(),
             ).add(collection_name)
+
+    print(
+        "KOCO PHASE 2:",
+        "total_files =",
+        total_files,
+        "matched_device =",
+        matched_device,
+        "matched_calibre =",
+        matched_calibre,
+        "initial_books =",
+        len(initial_values),
+        flush=True,
+    )
 
     if initial_values:
         db.set_field(

@@ -12,13 +12,60 @@ def _install_calibre_stubs():
 
     calibre_gui2 = types.ModuleType("calibre.gui2")
     calibre_gui2_actions = types.ModuleType("calibre.gui2.actions")
+    calibre_gui2_device = types.ModuleType("calibre.gui2.device")
+
+    class DummySignal:
+        def __init__(self):
+            self.callback = None
+
+        def connect(self, callback):
+            self.callback = callback
+
+        def emit(self, *args, **kwargs):
+            if self.callback is not None:
+                self.callback(*args, **kwargs)
+
+    class DummyDeviceSignals:
+        def __init__(self):
+            self.device_connection_changed = DummySignal()
+
+    calibre_gui2_device.device_signals = DummyDeviceSignals()
 
     calibre_gui2.error_dialog = lambda *_args, **_kwargs: None
 
     calibre_gui2.info_dialog = lambda *_args, **_kwargs: None
 
+    calibre_gui2.get_icons = lambda *_args, **_kwargs: None
+
+    class DummyActionSignal:
+        def __init__(self):
+            self.callback = None
+
+        def connect(self, callback):
+            self.callback = callback
+
+    class DummyQAction:
+        def __init__(self):
+            self.triggered = DummyActionSignal()
+            self.visible = True
+            self.icon = None
+            self.menu_value = None
+
+        def setIcon(self, icon):
+            self.icon = icon
+
+        def setVisible(self, visible):
+            self.visible = visible
+
+        def menu(self):
+            return self.menu_value
+
     class InterfaceAction:
-        pass
+        def __init__(self, *args, **kwargs):
+            self.qaction = DummyQAction()
+
+        def create_menu_action(self, *args, **kwargs):
+            return None
 
     calibre_gui2_actions.InterfaceAction = InterfaceAction
 
@@ -115,6 +162,10 @@ def _install_calibre_stubs():
     sys.modules.setdefault("calibre.gui2", calibre_gui2)
     sys.modules.setdefault("calibre.gui2.actions", calibre_gui2_actions)
     sys.modules.setdefault("calibre.utils", calibre_utils)
+    sys.modules.setdefault(
+        "calibre.gui2.device",
+        calibre_gui2_device,
+    )
     sys.modules.setdefault("calibre.utils.config", calibre_utils_config)
     sys.modules.setdefault("calibre.constants", calibre_constants)
     sys.modules.setdefault("qt", qt)
@@ -1343,6 +1394,248 @@ class TestSyncCollections(unittest.TestCase):
                     False,
                 ),
             ],
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_icons",
+        create=True,
+        return_value=None,
+    )
+    def test_genesis_hides_action_when_no_device_is_connected(
+        self,
+        get_icons,
+    ):
+        device_signals = sys.modules["calibre.gui2.device"].device_signals
+
+        gui = types.SimpleNamespace(
+            device_connected=False,
+            device_manager=types.SimpleNamespace(
+                connected_device=None,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setIcon=lambda *_args: None,
+            triggered=types.SimpleNamespace(
+                connect=lambda *_args: None,
+            ),
+            menu=lambda: None,
+            setVisible=unittest.mock.Mock(),
+        )
+
+        plugin.genesis()
+
+        plugin.qaction.setVisible.assert_called_once_with(
+            False,
+        )
+
+        self.assertIsNotNone(
+            device_signals.device_connection_changed.callback,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_icons",
+        create=True,
+        return_value=None,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_genesis_shows_action_when_koreader_is_connected(
+        self,
+        get_koreader_device,
+        get_icons,
+    ):
+        device = types.SimpleNamespace()
+
+        get_koreader_device.return_value = device
+
+        gui = types.SimpleNamespace(
+            device_connected=True,
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setIcon=lambda *_args: None,
+            triggered=types.SimpleNamespace(
+                connect=lambda *_args: None,
+            ),
+            menu=lambda: None,
+            setVisible=unittest.mock.Mock(),
+        )
+
+        plugin.genesis()
+
+        plugin.qaction.setVisible.assert_called_once_with(
+            True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_icons",
+        create=True,
+        return_value=None,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+        return_value=None,
+    )
+    def test_genesis_hides_action_for_non_koreader_device(
+        self,
+        get_koreader_device,
+        get_icons,
+    ):
+        device = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            device_connected=True,
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setIcon=lambda *_args: None,
+            triggered=types.SimpleNamespace(
+                connect=lambda *_args: None,
+            ),
+            menu=lambda: None,
+            setVisible=unittest.mock.Mock(),
+        )
+
+        plugin.genesis()
+
+        plugin.qaction.setVisible.assert_called_once_with(
+            False,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_icons",
+        create=True,
+        return_value=None,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_makes_action_visible(
+        self,
+        get_koreader_device,
+        get_icons,
+    ):
+        device = types.SimpleNamespace()
+
+        get_koreader_device.return_value = device
+
+        gui = types.SimpleNamespace(
+            device_connected=False,
+            device_manager=types.SimpleNamespace(
+                connected_device=None,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setIcon=lambda *_args: None,
+            triggered=types.SimpleNamespace(
+                connect=lambda *_args: None,
+            ),
+            menu=lambda: None,
+            setVisible=unittest.mock.Mock(),
+        )
+
+        plugin.genesis()
+
+        plugin.qaction.setVisible.assert_called_once_with(
+            False,
+        )
+
+        plugin.qaction.setVisible.reset_mock()
+
+        gui.device_manager.is_device_connected = True
+        gui.device_manager.connected_device = device
+
+        device_signals = sys.modules["calibre.gui2.device"].device_signals
+
+        device_signals.device_connection_changed.emit(True)
+
+        get_koreader_device.assert_called_with(
+            device,
+        )
+
+        plugin.qaction.setVisible.assert_called_once_with(
+            True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_icons",
+        create=True,
+        return_value=None,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_disconnection_hides_action(
+        self,
+        get_koreader_device,
+        get_icons,
+    ):
+        device = types.SimpleNamespace()
+
+        get_koreader_device.return_value = device
+
+        gui = types.SimpleNamespace(
+            device_connected=True,
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setIcon=lambda *_args: None,
+            triggered=types.SimpleNamespace(
+                connect=lambda *_args: None,
+            ),
+            menu=lambda: None,
+            setVisible=unittest.mock.Mock(),
+        )
+
+        plugin.genesis()
+
+        plugin.qaction.setVisible.assert_called_once_with(
+            True,
+        )
+
+        plugin.qaction.setVisible.reset_mock()
+
+        gui.device_manager.is_device_connected = False
+        gui.device_manager.connected_device = None
+
+        device_signals = sys.modules["calibre.gui2.device"].device_signals
+
+        device_signals.device_connection_changed.emit(False)
+
+        plugin.qaction.setVisible.assert_called_once_with(
+            False,
         )
 
 

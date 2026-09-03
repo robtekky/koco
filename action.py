@@ -1,5 +1,6 @@
 from calibre.gui2 import error_dialog, info_dialog
 from calibre.gui2.actions import InterfaceAction
+from calibre.gui2.device import device_signals
 
 from .calibre_state import (
     build_calibre_state,
@@ -52,9 +53,9 @@ class KOReaderCollections(InterfaceAction):
         None,
     )
 
-    # get_icons is injected into plugin modules by Calibre's ZIP plugin loader.
     def genesis(self) -> None:
         self.qaction.setIcon(
+            # get_icons is injected into plugin modules by Calibre's ZIP plugin loader.
             get_icons(  # noqa: F821  # pyright: ignore[reportUndefinedVariable]
                 "images/icon.png",
                 "KOReader Collections",
@@ -63,6 +64,14 @@ class KOReaderCollections(InterfaceAction):
 
         self.qaction.triggered.connect(
             self.sync_collections,
+        )
+
+        device_signals.device_connection_changed.connect(
+            self._device_connection_changed,
+        )
+
+        self._device_connection_changed(
+            self.gui.device_connected,
         )
 
         menu = self.qaction.menu()
@@ -75,6 +84,21 @@ class KOReaderCollections(InterfaceAction):
             "open_collection_grid",
             "Edit collections",
             triggered=self.open_collection_grid,
+        )
+
+    def _device_connection_changed(
+        self,
+        connected: bool,
+    ) -> None:
+        device = None
+
+        if connected:
+            device = get_koreader_device(
+                self.gui.device_manager.connected_device,
+            )
+
+        self.qaction.setVisible(
+            device is not None,
         )
 
     def open_collection_grid(self) -> None:

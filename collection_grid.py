@@ -328,11 +328,16 @@ def fuzzy_score(
     if any(word.startswith(normalized_query) for word in words):
         return 0.85
 
-    return SequenceMatcher(
+    fuzzy_ratio = SequenceMatcher(
         None,
         normalized_query,
         normalized_text,
     ).ratio()
+
+    if len(normalized_query) <= 4:
+        return fuzzy_ratio if fuzzy_ratio >= 0.75 else 0.0
+
+    return fuzzy_ratio
 
 
 def book_search_score(
