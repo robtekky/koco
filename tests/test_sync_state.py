@@ -1,116 +1,15 @@
 import unittest
-from types import SimpleNamespace
-from unittest.mock import patch
 
 from calibre_plugins.koreader_collections.sync_state import (
-    build_diff,
-    build_koreader_state,
-    build_managed_book_index,
+    build_calibre_lpaths_by_collection,
+    build_collection_update_payload,
+    build_sync_update,
+    rebase_calibre_collections,
 )
 
 
-class FakeDB:
-    def __init__(self, books):
-        self.books = books
-        self.field_metadata = {
-            "#koreader_collections": {},
-        }
-
-    def all_book_ids(self):
-        return list(self.books)
-
-    def get_metadata(
-        self,
-        book_id,
-        get_cover,
-        get_user_categories,
-        cover_as_data,
-    ):
-        _ = (
-            get_cover,
-            get_user_categories,
-            cover_as_data,
-        )
-
-        return SimpleNamespace(
-            uuid=self.books[book_id]["uuid"],
-        )
-
-    def field_for(
-        self,
-        column,
-        book_id,
-        default_value,
-    ):
-        _ = column
-
-        return self.books[book_id].get(
-            "collections",
-            default_value,
-        )
-
-
-class TestBuildKoreaderState(unittest.TestCase):
-    def test_preserves_index_and_order(self):
-        collections = {
-            "TEST": {
-                "files": {
-                    "/mnt/us/koreader/books/a.epub": {
-                        "index": 3,
-                        "order": 7,
-                    },
-                    "/mnt/us/koreader/books/b.epub": {
-                        "index": 5,
-                        "order": 2,
-                    },
-                },
-                "settings_order": 105,
-            },
-        }
-
-        result = build_koreader_state(collections)
-
-        self.assertEqual(
-            result["TEST"]["files"]["/mnt/us/koreader/books/a.epub"],
-            {
-                "path": "/mnt/us/koreader/books/a.epub",
-                "index": 3,
-                "order": 7,
-            },
-        )
-
-        self.assertEqual(
-            result["TEST"]["files"]["/mnt/us/koreader/books/b.epub"],
-            {
-                "path": "/mnt/us/koreader/books/b.epub",
-                "index": 5,
-                "order": 2,
-            },
-        )
-
-        self.assertEqual(
-            result["TEST"]["settings_order"],
-            105,
-        )
-
-    def test_empty_collection(self):
-        collections = {
-            "TEST": {
-                "files": {},
-                "settings_order": 107,
-            },
-        }
-
-        result = build_koreader_state(collections)
-
-        self.assertEqual(
-            result["TEST"]["files"],
-            {},
-        )
-
-
-class TestBuildManagedBookIndex(unittest.TestCase):
-    def test_resolves_calibre_book_to_koreader_lpath(self):
+class TestBuildCalibreLpathsByCollection(unittest.TestCase):
+    def test_resolves_calibre_books_to_koreader_lpaths(self):
         calibre_books = {
             1: {
                 "uuid": "uuid-1",
@@ -124,339 +23,21 @@ class TestBuildManagedBookIndex(unittest.TestCase):
 
         device_books = {
             "uuid-1": {
-                "lpath": "/mnt/us/koreader/books/book-one.epub",
+                "lpath": "/mnt/us/books/book-one.epub",
             },
         }
 
-        result = build_managed_book_index(
+        result = build_calibre_lpaths_by_collection(
             calibre_books,
             device_books,
-        )
-
-        self.assertEqual(
-            result,
-            {
-                "/mnt/us/koreader/books/book-one.epub": {
-                    "book_id": 1,
-                    "uuid": "uuid-1",
-                    "path": "/mnt/us/koreader/books/book-one.epub",
-                    "collections": {"Books"},
-                },
-            },
-        )
-
-    @patch(
-        "calibre_plugins.koreader_collections.sync_state.collection_book_path",
-        side_effect=lambda lpath: f"CANONICAL/{lpath}",
-    )
-    def test_uses_canonical_collection_book_path(
-        self,
-        collection_book_path_mock,
-    ):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": {"Books"},
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "book-one.epub",
-            },
-        }
-
-        result = build_managed_book_index(
-            calibre_books,
-            device_books,
-        )
-
-        self.assertIn(
-            "CANONICAL/book-one.epub",
-            result,
-        )
-
-        collection_book_path_mock.assert_called_once_with(
-            "book-one.epub",
-        )
-
-
-class TestBuildDiff(unittest.TestCase):
-    def test_no_difference(self):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": {"Books"},
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "book-one.epub",
-            },
-        }
-
-        koreader_state = {
-            "Books": {
-                "files": {
-                    "/mnt/us/koreader/books/book-one.epub": {
-                        "path": "/mnt/us/koreader/books/book-one.epub",
-                        "index": 1,
-                        "order": 1,
-                    },
-                },
-                "settings_order": 105,
-            },
-        }
-
-        result = build_diff(
-            {"Books": {1}},
-            {"Books"},
-            calibre_books,
-            device_books,
-            koreader_state,
-            set(),
-        )
-
-        self.assertEqual(
-            result,
-            {},
-        )
-
-    def test_detects_added_book(self):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": {"Books"},
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "book-one.epub",
-            },
-        }
-
-        result = build_diff(
-            {"Books": {1}},
-            {"Books"},
-            calibre_books,
-            device_books,
-            {
-                "Books": {
-                    "files": {},
-                    "settings_order": 105,
-                },
-            },
-            set(),
         )
 
         self.assertEqual(
             result,
             {
                 "Books": {
-                    "added": {
-                        "/mnt/us/koreader/books/book-one.epub",
-                    },
-                    "removed": set(),
+                    "/mnt/us/books/book-one.epub",
                 },
-            },
-        )
-
-    def test_detects_removed_book(self):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": set(),
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "book-one.epub",
-            },
-        }
-
-        result = build_diff(
-            set(),
-            {"Books"},
-            calibre_books,
-            device_books,
-            {
-                "Books": {
-                    "files": {
-                        "/mnt/us/koreader/books/book-one.epub": {
-                            "path": "/mnt/us/koreader/books/book-one.epub",
-                            "index": 1,
-                            "order": 4,
-                        },
-                    },
-                    "settings_order": 105,
-                },
-            },
-            set(),
-        )
-
-        self.assertEqual(
-            result,
-            {
-                "Books": {
-                    "added": set(),
-                    "removed": {
-                        "/mnt/us/koreader/books/book-one.epub",
-                    },
-                },
-            },
-        )
-
-    def test_detects_add_and_remove(self):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": {"Books"},
-            },
-            2: {
-                "uuid": "uuid-2",
-                "collections": set(),
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "new-book.epub",
-            },
-            "uuid-2": {
-                "lpath": "old-book.epub",
-            },
-        }
-
-        result = build_diff(
-            {"Books": {1}},
-            {"Books"},
-            calibre_books,
-            device_books,
-            {
-                "Books": {
-                    "files": {
-                        "/mnt/us/koreader/books/old-book.epub": {
-                            "path": "/mnt/us/koreader/books/old-book.epub",
-                            "index": 1,
-                            "order": 8,
-                        },
-                    },
-                    "settings_order": 105,
-                },
-            },
-            set(),
-        )
-
-        self.assertEqual(
-            result,
-            {
-                "Books": {
-                    "added": {
-                        "/mnt/us/koreader/books/new-book.epub",
-                    },
-                    "removed": {
-                        "/mnt/us/koreader/books/old-book.epub",
-                    },
-                },
-            },
-        )
-
-    def test_ignores_books_not_on_device(self):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": {"Books"},
-            },
-        }
-
-        result = build_diff(
-            {"Books": {1}},
-            {"Books"},
-            calibre_books,
-            {},
-            {},
-            set(),
-        )
-
-        self.assertEqual(
-            result,
-            {},
-        )
-
-    def test_ignores_excluded_collection(self):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": {"Terror"},
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "book-one.epub",
-            },
-        }
-
-        result = build_diff(
-            {"Terror": {1}},
-            {"Terror"},
-            calibre_books,
-            device_books,
-            {
-                "Terror": {
-                    "files": {},
-                    "settings_order": 106,
-                },
-            },
-            {"Terror"},
-        )
-
-        self.assertEqual(
-            result,
-            {},
-        )
-
-    def test_managed_empty_collection_is_compared(self):
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": set(),
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "book-one.epub",
-            },
-        }
-
-        result = build_diff(
-            set(),
-            {"Books"},
-            calibre_books,
-            device_books,
-            {
-                "Books": {
-                    "files": {
-                        "/mnt/us/koreader/books/book-one.epub": {
-                            "path": "/mnt/us/koreader/books/book-one.epub",
-                            "index": 1,
-                            "order": 1,
-                        },
-                    },
-                    "settings_order": 105,
-                },
-            },
-            set(),
-        )
-
-        self.assertEqual(
-            result["Books"]["removed"],
-            {
-                "/mnt/us/koreader/books/book-one.epub",
             },
         )
 
@@ -473,29 +54,401 @@ class TestBuildDiff(unittest.TestCase):
 
         device_books = {
             "uuid-1": {
-                "lpath": "book-one.epub",
+                "lpath": "/mnt/us/koreader/books/book-one.epub",
             },
         }
 
-        result = build_diff(
-            {
-                "Books": {1},
-                "Science": {1},
-            },
-            {
-                "Books",
-                "Science",
-            },
+        result = build_calibre_lpaths_by_collection(
             calibre_books,
             device_books,
+        )
+
+        self.assertEqual(
+            result,
             {
                 "Books": {
-                    "files": {},
-                    "settings_order": 105,
+                    "/mnt/us/koreader/books/book-one.epub",
                 },
                 "Science": {
-                    "files": {},
-                    "settings_order": 106,
+                    "/mnt/us/koreader/books/book-one.epub",
+                },
+            },
+        )
+
+    def test_ignores_books_not_on_device(self):
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": {"Books"},
+            },
+        }
+
+        result = build_calibre_lpaths_by_collection(
+            calibre_books,
+            {},
+        )
+
+        self.assertEqual(
+            result,
+            {},
+        )
+
+    def test_ignores_books_without_collections(self):
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": set(),
+            },
+        }
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-one.epub",
+            },
+        }
+
+        result = build_calibre_lpaths_by_collection(
+            calibre_books,
+            device_books,
+        )
+
+        self.assertEqual(
+            result,
+            {},
+        )
+
+
+class TestRebaseCalibreCollections(unittest.TestCase):
+    def test_rebases_pending_membership_changes_onto_new_base(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1, 2},
+            },
+            current_desired={
+                "Books": {1, 3},
+            },
+            new_base={
+                "Books": {1, 2, 4},
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 3, 4},
+            },
+        )
+
+    def test_preserves_new_koreader_memberships(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1, 2},
+            },
+            current_desired={
+                "Books": {1, 2, 3},
+            },
+            new_base={
+                "Books": {1, 2, 4},
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 2, 3, 4},
+            },
+        )
+
+    def test_reapplies_pending_removal_to_new_base(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1, 2, 3},
+            },
+            current_desired={
+                "Books": {1, 3},
+            },
+            new_base={
+                "Books": {1, 2, 3, 4},
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 3, 4},
+            },
+        )
+
+    def test_preserves_new_calibre_collection(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+            },
+            current_desired={
+                "Books": {1},
+                "New": {2},
+            },
+            new_base={
+                "Books": {1, 3},
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 3},
+                "New": {2},
+            },
+        )
+
+    def test_calibre_created_collection_uses_current_desired_when_also_in_new_base(
+        self,
+    ):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+            },
+            current_desired={
+                "Books": {1},
+                "New": {2, 3},
+            },
+            new_base={
+                "Books": {1, 4},
+                "New": {5, 6},
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 4},
+                "New": {2, 3},
+            },
+        )
+
+    def test_excluded_new_calibre_collection_is_not_added(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+            },
+            current_desired={
+                "Books": {1},
+                "Excluded": {2, 3},
+            },
+            new_base={
+                "Books": {1, 4},
+            },
+            excluded_collections={"Excluded"},
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 4},
+            },
+        )
+
+    def test_preserves_new_empty_calibre_collection(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+            },
+            current_desired={
+                "Books": {1},
+                "Empty": set(),
+            },
+            new_base={
+                "Books": {1, 3},
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 3},
+                "Empty": set(),
+            },
+        )
+
+    def test_removes_calibre_removed_collection_from_new_base(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+                "Old": {2},
+            },
+            current_desired={
+                "Books": {1},
+            },
+            new_base={
+                "Books": {1, 3},
+                "Old": {2, 4},
+                "NewOnKindle": {5},
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 3},
+                "NewOnKindle": {5},
+            },
+        )
+
+    def test_preserves_empty_koreader_collection(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+                "Empty": set(),
+            },
+            current_desired={
+                "Books": {1},
+                "Empty": set(),
+            },
+            new_base={
+                "Books": {1, 2},
+                "Empty": set(),
+                "NewOnKindle": set(),
+            },
+            excluded_collections=set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 2},
+                "Empty": set(),
+                "NewOnKindle": set(),
+            },
+        )
+
+    def test_excluded_collection_is_taken_from_new_base_unchanged(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+                "Excluded": {2},
+            },
+            current_desired={
+                "Books": {1, 3},
+                "Excluded": {99},
+            },
+            new_base={
+                "Books": {1, 2},
+                "Excluded": {4, 5},
+            },
+            excluded_collections={"Excluded"},
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1, 2, 3},
+                "Excluded": {4, 5},
+            },
+        )
+
+    def test_excluded_new_koreader_collection_is_preserved(self):
+        result = rebase_calibre_collections(
+            previous_base={
+                "Books": {1},
+            },
+            current_desired={
+                "Books": {1},
+            },
+            new_base={
+                "Books": {1},
+                "Excluded": {2},
+            },
+            excluded_collections={"Excluded"},
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1},
+                "Excluded": {2},
+            },
+        )
+
+
+class TestBuildSyncUpdate(unittest.TestCase):
+    def test_adds_missing_collection_and_memberships(self):
+        calibre_collections = {
+            "Books": {1},
+        }
+
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": {"Books"},
+            },
+        }
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/books/book.epub",
+            },
+        }
+
+        result = build_sync_update(
+            calibre_collections,
+            calibre_books,
+            device_books,
+            {},
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "add": {
+                    "Books": {
+                        "/mnt/us/books/book.epub",
+                    },
+                },
+                "add_collections": {"Books"},
+            },
+        )
+
+    def test_adds_empty_calibre_collection(self):
+        calibre_collections = {
+            "Empty": set(),
+        }
+
+        result = build_sync_update(
+            calibre_collections,
+            {},
+            {},
+            {},
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "add_collections": {"Empty"},
+            },
+        )
+
+    def test_removes_koreader_only_collection(self):
+        result = build_sync_update(
+            {},
+            {},
+            {
+                "uuid-old": {
+                    "lpath": "/mnt/us/books/old.epub",
+                    "book": object(),
+                },
+            },
+            {
+                "Old": {
+                    "/mnt/us/books/old.epub",
                 },
             },
             set(),
@@ -504,19 +457,263 @@ class TestBuildDiff(unittest.TestCase):
         self.assertEqual(
             result,
             {
+                "remove_collections": {"Old"},
+            },
+        )
+
+    def test_preserves_unmanaged_membership_in_existing_collection(self):
+        unmanaged_path = "/mnt/us/koreader/books/unmanaged.epub"
+
+        result = build_sync_update(
+            {
+                "Books": set(),
+            },
+            {},
+            {},
+            {
                 "Books": {
-                    "added": {
-                        "/mnt/us/koreader/books/book-one.epub",
-                    },
-                    "removed": set(),
-                },
-                "Science": {
-                    "added": {
-                        "/mnt/us/koreader/books/book-one.epub",
-                    },
-                    "removed": set(),
+                    unmanaged_path,
                 },
             },
+            set(),
+        )
+
+        self.assertEqual(result, {})
+
+    def test_preserves_collection_with_unmanaged_book(self):
+        unmanaged_path = "/mnt/us/koreader/books/unmanaged.epub"
+
+        result = build_sync_update(
+            {},
+            {},
+            {},
+            {
+                "Books": {
+                    unmanaged_path,
+                },
+            },
+            set(),
+        )
+
+        self.assertEqual(result, {})
+
+    def test_removes_koreader_only_empty_collection(self):
+        result = build_sync_update(
+            {},
+            {},
+            {},
+            {
+                "Old": set(),
+            },
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "remove_collections": {"Old"},
+            },
+        )
+
+    def test_updates_memberships_of_existing_collection(self):
+        calibre_collections = {
+            "Books": {1},
+        }
+
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": {"Books"},
+            },
+        }
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/books/new.epub",
+            },
+            "uuid-old": {
+                "lpath": "/mnt/us/koreader/books/old.epub",
+            },
+        }
+
+        result = build_sync_update(
+            calibre_collections,
+            calibre_books,
+            device_books,
+            {
+                "Books": {
+                    "/mnt/us/koreader/books/old.epub",
+                },
+            },
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "add": {
+                    "Books": {
+                        "/mnt/us/books/new.epub",
+                    },
+                },
+                "remove": {
+                    "Books": {
+                        "/mnt/us/koreader/books/old.epub",
+                    },
+                },
+            },
+        )
+
+    def test_preserves_full_koreader_path_when_removing_membership(self):
+        koreader_path = "/mnt/us/koreader/books/subdir/book.epub"
+
+        result = build_sync_update(
+            {
+                "Books": set(),
+            },
+            {},
+            {
+                "uuid-book": {
+                    "lpath": koreader_path,
+                    "book": object(),
+                },
+            },
+            {
+                "Books": {
+                    koreader_path,
+                },
+            },
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "remove": {
+                    "Books": {
+                        koreader_path,
+                    },
+                },
+            },
+        )
+
+    def test_excluded_collection_is_untouched(self):
+        result = build_sync_update(
+            {
+                "Excluded": {1},
+            },
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": {"Excluded"},
+                },
+            },
+            {
+                "uuid-1": {
+                    "lpath": "/mnt/us/books/book.epub",
+                },
+            },
+            {
+                "Excluded": {
+                    "/mnt/us/books/other.epub",
+                },
+            },
+            {"Excluded"},
+        )
+
+        self.assertEqual(result, {})
+
+    def test_does_not_generate_false_membership_diff_for_same_book_path(self):
+        calibre_collections = {
+            "Books": {1},
+        }
+
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": {"Books"},
+            },
+        }
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book.epub",
+            },
+        }
+
+        result = build_sync_update(
+            calibre_collections,
+            calibre_books,
+            device_books,
+            {
+                "Books": {
+                    "/mnt/us/koreader/books/book.epub",
+                },
+            },
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {},
+        )
+
+
+class TestBuildCollectionUpdatePayload(unittest.TestCase):
+    def test_converts_sets_to_json_native_lists(self):
+        update = {
+            "add": {
+                "Books": {
+                    "book-two.epub",
+                    "book-one.epub",
+                },
+            },
+            "remove": {
+                "Books": {
+                    "old.epub",
+                },
+            },
+            "add_collections": {
+                "Empty",
+                "Books",
+            },
+            "remove_collections": {
+                "Old",
+            },
+        }
+
+        result = build_collection_update_payload(update)
+
+        self.assertEqual(
+            result,
+            {
+                "add": {
+                    "Books": [
+                        "book-one.epub",
+                        "book-two.epub",
+                    ],
+                },
+                "remove": {
+                    "Books": [
+                        "old.epub",
+                    ],
+                },
+                "add_collections": [
+                    "Books",
+                    "Empty",
+                ],
+                "remove_collections": [
+                    "Old",
+                ],
+            },
+        )
+
+    def test_preserves_empty_update(self):
+        result = build_collection_update_payload({})
+
+        self.assertEqual(
+            result,
+            {},
         )
 
 

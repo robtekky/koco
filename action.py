@@ -3,42 +3,29 @@ from calibre.gui2.actions import InterfaceAction
 from calibre.gui2.device import device_signals
 
 from .calibre_state import (
+    build_calibre_collections_from_koreader,
     build_calibre_state,
     create_collection_column,
+    get_empty_collections,
     has_collection_column,
-    initialize_collection_values,
+    is_collection_column_owned,
+    set_empty_collections,
 )
 from .collection_grid import GridBook
 from .collection_grid_dialog import CollectionGridDialog
-from .collection_parser import parse_collection_file
-from .collection_writer import apply_diff
 from .config import (
     get_collection_column_name,
     get_excluded_collections,
-    is_collection_column_created,
-    mark_collection_column_created,
-    reset_collection_column_created,
 )
-from .debug import debug_print, is_debug_enabled
 from .device import (
-    COLLECTION_PATH,
-    MANAGED_COLLECTIONS_PATH,
-    backup_collection_file,
     build_device_book_index,
     get_koreader_device,
-    read_text_file,
-    restore_collection_backup,
-    write_text_file,
 )
-from .managed_collections import (
-    get_managed_collections,
-    read_managed_collections_file,
-    write_managed_collections_file,
-)
-from .output import format_diff
+from .models import CalibreBook, DeviceBook
 from .sync_state import (
-    build_diff,
-    build_koreader_state,
+    build_collection_update_payload,
+    build_sync_update,
+    rebase_calibre_collections,
 )
 
 
@@ -53,6 +40,25 @@ class KOReaderCollections(InterfaceAction):
         None,
     )
 
+    def __init__(
+        self,
+        parent,
+        site_customization,
+    ) -> None:
+        super().__init__(
+            parent,
+            site_customization,
+        )
+
+        if hasattr(parent, "current_db"):
+            db = parent.current_db.new_api
+
+            if not has_collection_column(db):
+                create_collection_column(
+                    db,
+                    get_collection_column_name(),
+                )
+
     def genesis(self) -> None:
         self.qaction.setIcon(
             # get_icons is injected into plugin modules by Calibre's ZIP plugin loader.
@@ -61,6 +67,8 @@ class KOReaderCollections(InterfaceAction):
                 "KOReader Collections",
             ),
         )
+
+        self._koreader_base: dict[str, set[int]] | None = None
 
         self.qaction.triggered.connect(
             self.sync_collections,
@@ -86,6 +94,56 @@ class KOReaderCollections(InterfaceAction):
             triggered=self.open_collection_grid,
         )
 
+        self.create_menu_action(
+            menu,
+            "force_get_collections",
+            "Force GET collections",
+            triggered=self.force_get_collections,
+        )
+
+    def _ensure_collection_column(self, db) -> bool:
+        column_name = get_collection_column_name()
+
+        if not has_collection_column(db):
+            create_collection_column(
+                db,
+                column_name,
+            )
+
+            info_dialog(
+                self.gui,
+                "Restart needed",
+                (
+                    "The KOReader Collections custom column has been "
+                    "created.<br><br>"
+                    "Please restart Calibre before using KOReader "
+                    "Collections."
+                ),
+                show_copy_button=False,
+            )
+
+            return False
+
+        if not is_collection_column_owned(
+            db,
+            column_name,
+        ):
+            error_dialog(
+                self.gui,
+                "KOReader Collections",
+                (
+                    "The KOReader Collections custom column already "
+                    "exists, but it was not created by this plugin."
+                    "<br><br>"
+                    "The plugin cannot use it because doing so could "
+                    "overwrite data belonging to another column."
+                ),
+                show=True,
+            )
+            return False
+
+        return True
+
     def _device_connection_changed(
         self,
         connected: bool,
@@ -101,16 +159,221 @@ class KOReaderCollections(InterfaceAction):
             device is not None,
         )
 
+        if device is None:
+            return
+
+        try:
+            self._refresh_koreader_collections(
+                device,
+            )
+        except Exception as e:  # noqa: BLE001
+            error_dialog(
+                self.gui,
+                "KOReader Collections",
+                (f"KOReader COLLECTION INIT FAILED\n\n{type(e).__name__}: {e}"),
+                show=True,
+            )
+
+    def _refresh_koreader_collections(
+        self,
+        device,
+    ) -> None:
+        db = self.gui.current_db.new_api
+
+        # ------------------------------------------------------------
+        # Current Calibre state
+        # ------------------------------------------------------------
+
+        calibre_collections, calibre_books = build_calibre_state(
+            db,
+        )
+
+        # ------------------------------------------------------------
+        # Current KOReader state
+        #
+        # GET_COLLECTIONS is the complete current device state.
+        # ------------------------------------------------------------
+
+        koreader_collections = self._get_koreader_collections(
+            device,
+        )
+
+        new_base = build_calibre_collections_from_koreader(
+            koreader_collections,
+            calibre_books,
+            db,
+        )
+
+        excluded_collections = set(
+            get_excluded_collections(),
+        )
+
+        # ------------------------------------------------------------
+        # Establish/rebase the Calibre desired state.
+        # ------------------------------------------------------------
+
+        if self._koreader_base is None:
+            desired_collections = {
+                collection_name: set(book_ids)
+                for collection_name, book_ids in new_base.items()
+            }
+        else:
+            desired_collections = rebase_calibre_collections(
+                self._koreader_base,
+                calibre_collections,
+                new_base,
+                excluded_collections,
+            )
+
+        # ------------------------------------------------------------
+        # Excluded collections are never modified by the plugin.
+        #
+        # Preserve their current Calibre state instead of replacing
+        # it with the newly retrieved KOReader state.
+        # ------------------------------------------------------------
+
+        for collection_name in excluded_collections:
+            if collection_name in calibre_collections:
+                desired_collections[collection_name] = set(
+                    calibre_collections[collection_name],
+                )
+            else:
+                desired_collections.pop(
+                    collection_name,
+                    None,
+                )
+
+        # ------------------------------------------------------------
+        # Write the desired collection memberships to Calibre.
+        #
+        # Include every Calibre book so memberships removed by the
+        # rebase are actually cleared from the custom column.
+        # ------------------------------------------------------------
+
+        values_by_book = {book_id: set() for book_id in calibre_books}
+
+        for collection_name, book_ids in desired_collections.items():
+            for book_id in book_ids:
+                if book_id in values_by_book:
+                    values_by_book[book_id].add(
+                        collection_name,
+                    )
+
+        values = {
+            book_id: tuple(
+                sorted(
+                    collection_names,
+                    key=str.casefold,
+                ),
+            )
+            for book_id, collection_names in values_by_book.items()
+        }
+
+        db.set_field(
+            "#koreader_collections",
+            values,
+            allow_case_change=False,
+        )
+
+        # ------------------------------------------------------------
+        # Empty collections are represented separately because the
+        # custom column can only represent collection membership on
+        # books.
+        #
+        # Excluded empty collections are preserved untouched.
+        # ------------------------------------------------------------
+
+        current_empty_collections = get_empty_collections(
+            db,
+        )
+
+        managed_empty_collections = {
+            collection_name
+            for collection_name, book_ids in desired_collections.items()
+            if collection_name not in excluded_collections and not book_ids
+        }
+
+        excluded_empty_collections = current_empty_collections & excluded_collections
+
+        set_empty_collections(
+            db,
+            managed_empty_collections | excluded_empty_collections,
+        )
+
+        # ------------------------------------------------------------
+        # The successful GET is now the new KOReader base.
+        # ------------------------------------------------------------
+
+        self._koreader_base = new_base
+
+    def force_get_collections(self) -> None:
+        device = get_koreader_device(
+            self.gui.device_manager.connected_device,
+        )
+
+        if device is None:
+            error_dialog(
+                self.gui,
+                "KOReader Collections",
+                "KOReader is not connected.",
+                show=True,
+            )
+            return
+
+        try:
+            self._refresh_koreader_collections(
+                device,
+            )
+
+            info_dialog(
+                self.gui,
+                "KOReader Collections",
+                "KOReader collections retrieved successfully.",
+                show=True,
+            )
+
+        except Exception as e:  # noqa: BLE001
+            error_dialog(
+                self.gui,
+                "KOReader Collections",
+                (
+                    "Could not retrieve KOReader collections.\n\n"
+                    f"{type(e).__name__}: {e}"
+                ),
+                show=True,
+            )
+
     def open_collection_grid(self) -> None:
         db = self.gui.current_db.new_api
 
-        _calibre_collections, calibre_books = build_calibre_state(
+        calibre_collections, calibre_books = build_calibre_state(
             db,
+        )
+
+        excluded_collections = set(
+            get_excluded_collections(),
+        )
+
+        device = get_koreader_device(
+            self.gui.device_manager.connected_device,
+        )
+
+        if device is None:
+            raise RuntimeError("KOReader is not connected.")
+
+        device_books = build_device_book_index(
+            device,
+        )
+
+        koreader_memberships = self._build_grid_memberships(
+            calibre_collections,
+            calibre_books,
+            device_books,
         )
 
         books: list[GridBook] = []
 
-        for book_id, book in calibre_books.items():
+        for book_id in calibre_books:
             metadata = db.get_metadata(
                 book_id,
                 get_cover=False,
@@ -143,17 +406,31 @@ class KOReaderCollections(InterfaceAction):
                     title=title,
                     authors=author_text,
                     collections=frozenset(
-                        book["collections"],
+                        koreader_memberships.get(
+                            book_id,
+                            set(),
+                        ),
                     ),
                 )
             )
 
+        def apply_grid_changes(
+            _original_memberships: dict[int, frozenset[str]],
+            current_memberships: dict[int, set[str]],
+            new_collections: set[str],
+            removed_collections: set[str],
+        ) -> None:
+            self._apply_grid_values(
+                current_memberships,
+                new_collections,
+                removed_collections,
+            )
+
         dialog = CollectionGridDialog(
             books,
-            set(
-                _calibre_collections.keys(),
-            ),
-            self._apply_grid_values,
+            set(calibre_collections),
+            excluded_collections,
+            apply_grid_changes,
             parent=self.gui,
         )
 
@@ -161,12 +438,36 @@ class KOReaderCollections(InterfaceAction):
 
     def _apply_grid_values(
         self,
-        values: dict[int, tuple[str, ...]],
+        current_memberships: dict[int, set[str]],
+        new_collections: set[str],
+        removed_collections: set[str],
     ) -> None:
         db = self.gui.current_db.new_api
 
-        if not values:
-            return
+        values = {
+            book_id: tuple(
+                sorted(
+                    memberships,
+                    key=str.casefold,
+                ),
+            )
+            for book_id, memberships in current_memberships.items()
+        }
+
+        empty_collections = get_empty_collections(db)
+
+        empty_collections.update(
+            new_collections,
+        )
+        empty_collections.difference_update(
+            removed_collections,
+        )
+
+        # A collection that currently has book memberships is not empty.
+        for memberships in current_memberships.values():
+            empty_collections.difference_update(
+                memberships,
+            )
 
         db.set_field(
             "#koreader_collections",
@@ -174,12 +475,91 @@ class KOReaderCollections(InterfaceAction):
             allow_case_change=False,
         )
 
+        set_empty_collections(
+            db,
+            empty_collections,
+        )
+
+    def _get_koreader_collections(
+        self,
+        device,
+    ) -> dict[str, set[str]]:
+        response = device._call_client(
+            "GET_COLLECTIONS",
+            {},
+            wait_for_response=True,
+        )
+
+        status, data = response
+
+        if status != "OK":
+            raise RuntimeError(
+                f"GET_COLLECTIONS failed: {response!r}",
+            )
+
+        if not isinstance(data, dict):
+            raise TypeError(
+                "GET_COLLECTIONS returned invalid data.",
+            )
+
+        raw_collections = data.get("collections")
+
+        if not isinstance(raw_collections, dict):
+            raise TypeError(
+                "GET_COLLECTIONS response does not contain "
+                "a valid collections mapping.",
+            )
+
+        collections: dict[str, set[str]] = {}
+
+        for collection_name, files in raw_collections.items():
+            if not isinstance(collection_name, str):
+                raise TypeError(
+                    "GET_COLLECTIONS returned a non-string collection name.",
+                )
+
+            if not isinstance(files, (list, dict)):
+                raise TypeError(
+                    f"GET_COLLECTIONS returned invalid files for "
+                    f"collection {collection_name!r}.",
+                )
+
+            collections[collection_name] = set(files)
+
+        return collections
+
+    def _build_grid_memberships(
+        self,
+        calibre_collections: dict[str, set[int]],
+        calibre_books: dict[int, CalibreBook],
+        device_books: dict[str, DeviceBook],
+    ) -> dict[int, set[str]]:
+        memberships: dict[int, set[str]] = {}
+
+        for collection_name, book_ids in calibre_collections.items():
+            for book_id in book_ids:
+                if book_id not in calibre_books:
+                    continue
+
+                device_book = device_books.get(
+                    calibre_books[book_id]["uuid"],
+                )
+
+                if device_book is None:
+                    continue
+
+                memberships.setdefault(
+                    book_id,
+                    set(),
+                ).add(collection_name)
+
+        return memberships
+
     # ========================================================================
     # Entry point
     # ========================================================================
 
     def sync_collections(self) -> None:
-
         device = get_koreader_device(
             self.gui.device_manager.connected_device,
         )
@@ -193,13 +573,15 @@ class KOReaderCollections(InterfaceAction):
             )
             return
 
-        excluded_collections = get_excluded_collections()
-
         try:
-            debug_print()
-            debug_print("=" * 80)
-            debug_print("KOReader COLLECTION SYNC")
-            debug_print("=" * 80)
+            db = self.gui.current_db.new_api
+
+            if not self._ensure_collection_column(db):
+                return
+
+            calibre_collections, calibre_books = build_calibre_state(
+                db,
+            )
 
             # ------------------------------------------------------------
             # Device
@@ -210,340 +592,75 @@ class KOReaderCollections(InterfaceAction):
             )
 
             # ------------------------------------------------------------
-            # Calibre
-            # ------------------------------------------------------------
-
-            db = self.gui.current_db.new_api
-
-            calibre_collections, calibre_books = build_calibre_state(
-                db,
-            )
-
-            collection_column_exists = has_collection_column(
-                db,
-            )
-
-            collection_column_created = is_collection_column_created()
-
-            if collection_column_exists and not collection_column_created:
-                legacy_managed_data = read_managed_collections_file(
-                    device,
-                    MANAGED_COLLECTIONS_PATH,
-                )
-
-                if legacy_managed_data is not None:
-                    mark_collection_column_created()
-                    collection_column_created = True
-                else:
-                    error_dialog(
-                        self.gui,
-                        "KOReader Collections",
-                        (
-                            "A custom column with lookup name "
-                            '"#koreader_collections" already exists.\n\n'
-                            "KOReader Collections cannot safely use it "
-                            "because it may belong to another plugin or "
-                            "to your Calibre configuration.\n\n"
-                            "Please rename or remove the existing column "
-                            "before continuing."
-                        ),
-                        show=True,
-                    )
-                    return
-
-            if not collection_column_exists and collection_column_created:
-                managed_data = read_managed_collections_file(
-                    device,
-                    MANAGED_COLLECTIONS_PATH,
-                )
-
-                if managed_data is None:
-                    # The Calibre column and the device-side managed state
-                    # are both absent. Treat this as a fresh installation.
-                    reset_collection_column_created()
-                    collection_column_created = False
-                else:
-                    error_dialog(
-                        self.gui,
-                        "KOReader Collections",
-                        (
-                            'The "#koreader_collections" column previously '
-                            "created by KOReader Collections is missing.\n\n"
-                            "Please restore the column before continuing."
-                        ),
-                        show=True,
-                    )
-                    return
-
-            first_installation = not collection_column_created
-
-            # ------------------------------------------------------------
             # KOReader
+            #
+            # GET_COLLECTIONS is the complete current device state.
+            # No previous snapshot is consulted.
             # ------------------------------------------------------------
 
-            collection_text = read_text_file(
+            koreader_collections = self._get_koreader_collections(
                 device,
-                COLLECTION_PATH,
-            )
-
-            collection_lines, collections = parse_collection_file(
-                collection_text,
-            )
-
-            koreader_state = build_koreader_state(
-                collections,
             )
 
             # ------------------------------------------------------------
-            # First installation: phase 1
+            # Build update
             # ------------------------------------------------------------
 
-            if first_installation:
-                debug_print()
-                debug_print(
-                    "FIRST INSTALLATION DETECTED: PHASE 1",
-                    flush=True,
-                )
-
-                get_managed_collections(
-                    device,
-                    MANAGED_COLLECTIONS_PATH,
-                    collections.keys(),
-                    excluded_collections,
-                )
-
-                create_collection_column(
-                    db,
-                    get_collection_column_name(),
-                )
-
-                mark_collection_column_created()
-
-                info_dialog(
-                    self.gui,
-                    "KOReader Collections",
-                    (
-                        "First installation phase 1 completed.\n\n"
-                        "calibre-collections.json has been created "
-                        "with the managed KOReader collections.\n\n"
-                        "#koreader_collections has been created.\n\n"
-                        "Restart Calibre completely, reconnect the device, "
-                        "and run the plugin again to complete initialization."
-                    ),
-                    show=True,
-                )
-
-                return
-
-            # ------------------------------------------------------------
-            # Managed collections
-            # ------------------------------------------------------------
-
-            managed_data = get_managed_collections(
-                device,
-                MANAGED_COLLECTIONS_PATH,
+            update = build_sync_update(
                 calibre_collections,
-                excluded_collections,
-            )
-
-            managed_collections = managed_data["collections"]
-
-            # ------------------------------------------------------------
-            # First installation: phase 2
-            # ------------------------------------------------------------
-
-            if not managed_data["calibre_initialized"]:
-                debug_print()
-                debug_print(
-                    "FIRST INSTALLATION DETECTED: PHASE 2",
-                    flush=True,
-                )
-
-                initial_values = initialize_collection_values(
-                    db,
-                    collections,
-                    calibre_books,
-                    device_books,
-                    excluded_collections,
-                )
-
-                if not initial_values:
-                    info_dialog(
-                        self.gui,
-                        "KOReader Collections",
-                        (
-                            "First installation phase 2 did not initialize "
-                            "any Calibre books.\n\n"
-                            "The managed collections file has NOT been "
-                            "marked as initialized.\n\n"
-                            "Check that Calibre is using the correct library "
-                            "and run the plugin again."
-                        ),
-                        show=True,
-                    )
-                    return
-
-                write_managed_collections_file(
-                    device,
-                    MANAGED_COLLECTIONS_PATH,
-                    managed_collections,
-                    True,
-                )
-
-                info_dialog(
-                    self.gui,
-                    "KOReader Collections",
-                    (
-                        "First installation completed successfully.\n\n"
-                        "#koreader_collections has been initialized "
-                        "from collection.lua.\n\n"
-                        "calibre-collections.json has been marked "
-                        "as initialized."
-                    ),
-                    show=True,
-                )
-
-                return
-
-            # ------------------------------------------------------------
-            # Diff
-            # ------------------------------------------------------------
-
-            diff = build_diff(
-                calibre_collections,
-                managed_collections,
                 calibre_books,
                 device_books,
-                koreader_state,
-                excluded_collections,
+                koreader_collections,
+                set(get_excluded_collections()),
             )
 
-            debug_print(
-                format_diff(diff),
-                flush=True,
+            if not update:
+                info_dialog(
+                    self.gui,
+                    "KOReader Collections",
+                    "No collection changes are needed.",
+                    show=True,
+                )
+                return
+
+            # ------------------------------------------------------------
+            # Apply update
+            # ------------------------------------------------------------
+
+            protocol_update = build_collection_update_payload(
+                update,
             )
 
-            # ------------------------------------------------------------
-            # Apply diff in memory.
-            # ------------------------------------------------------------
-
-            new_lines = apply_diff(
-                collection_lines,
-                collections,
-                diff,
+            response = device._call_client(
+                "UPDATE_COLLECTIONS",
+                protocol_update,
+                wait_for_response=True,
             )
 
-            # ------------------------------------------------------------
-            # Write collection.lua only when there are actual changes.
-            #
-            # The generated content has already been built entirely in
-            # memory. Existing collection blocks are preserved verbatim
-            # except for the explicitly added/removed book entries.
-            # ------------------------------------------------------------
-
-            if diff:
-                debug_print()
-                debug_print("WRITING COLLECTION.LUA...", flush=True)
-
-                backup_collection_file(
-                    device,
+            if not response or response[0] != "OK":
+                raise RuntimeError(
+                    f"UPDATE_COLLECTIONS failed: {response!r}",
                 )
 
-                try:
-                    write_text_file(
-                        device,
-                        COLLECTION_PATH,
-                        "".join(new_lines),
-                    )
-                except Exception:
-                    debug_print(
-                        "COLLECTION.LUA VERIFICATION FAILED; RESTORING BACKUP",
-                        flush=True,
-                    )
-
-                    restore_collection_backup(
-                        device,
-                    )
-
-                    debug_print(
-                        "COLLECTION.LUA RESTORED FROM BACKUP",
-                        flush=True,
-                    )
-
-                    raise
-
-                debug_print(
-                    "COLLECTION.LUA WRITTEN SUCCESSFULLY",
-                    flush=True,
-                )
-
-                # --------------------------------------------------------
-                # Persist the set of collections managed by Calibre.
-                #
-                # This is done only after collection.lua was successfully
-                # written. If this operation fails, the collection changes
-                # have already been applied to the device, but the next
-                # synchronization can recover because Calibre's collection
-                # column still identifies the collection.
-                # --------------------------------------------------------
-
-                updated_managed_collections = (
-                    set(managed_collections) | set(calibre_collections)
-                ) - excluded_collections
-
-                write_managed_collections_file(
-                    device,
-                    MANAGED_COLLECTIONS_PATH,
-                    updated_managed_collections,
-                    True,
-                )
-
-                debug_print(
-                    "MANAGED COLLECTIONS WRITTEN SUCCESSFULLY:",
-                    len(updated_managed_collections),
-                    flush=True,
-                )
-
-            else:
-                debug_print(
-                    "NO CHANGES TO WRITE",
-                    flush=True,
-                )
+            self._koreader_base = {
+                collection_name: set(book_ids)
+                for collection_name, book_ids in calibre_collections.items()
+            }
 
             info_dialog(
                 self.gui,
                 "KOReader Collections",
-                format_diff(diff),
+                "KOReader collections synchronized successfully.",
                 show=True,
             )
 
         except Exception as e:  # noqa: BLE001
-            debug_print()
-            debug_print("=" * 80)
-            debug_print("KOReader COLLECTION SYNC FAILED")
-            debug_print("=" * 80)
-
-            debug_print(
-                f"{type(e).__name__}: {e}",
-            )
-
-            if is_debug_enabled():
-                import traceback
-
-                traceback.print_exc()
-
             error_dialog(
                 self.gui,
                 "KOReader Collections",
                 (f"KOReader COLLECTION SYNC FAILED\n\n{type(e).__name__}: {e}"),
                 show=True,
             )
-
-    def library_changed(self, db) -> None:
-        _ = db
-
-    def location_selected(self, loc) -> None:
-        _ = loc
 
     def shutting_down(self) -> None:
         pass

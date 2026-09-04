@@ -226,6 +226,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -243,6 +244,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -259,6 +261,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -277,6 +280,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -295,6 +299,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -318,6 +323,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -332,8 +338,17 @@ class TestCollectionGridDialog(unittest.TestCase):
 
         self.apply_callback.assert_called_once_with(
             {
-                2: ("Historia",),
+                1: frozenset({"Fantasía"}),
+                2: frozenset(),
+                3: frozenset({"Historia"}),
             },
+            {
+                1: {"Fantasía"},
+                2: {"Historia"},
+                3: {"Historia"},
+            },
+            set(),
+            set(),
         )
 
         self.assertFalse(
@@ -354,6 +369,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -376,6 +392,7 @@ class TestCollectionGridDialog(unittest.TestCase):
         dialog = CollectionGridDialog(
             self.books,
             self.collections,
+            set(),
             self.apply_callback,
         )
 
@@ -407,6 +424,7 @@ class TestCollectionGridDialog(unittest.TestCase):
             dialog = CollectionGridDialog(
                 self.books,
                 self.collections,
+                set(),
                 self.apply_callback,
             )
 
@@ -438,6 +456,7 @@ class TestCollectionGridDialog(unittest.TestCase):
             dialog = CollectionGridDialog(
                 self.books,
                 self.collections,
+                set(),
                 self.apply_callback,
             )
 
@@ -461,12 +480,93 @@ class TestCollectionGridDialog(unittest.TestCase):
             dialog = CollectionGridDialog(
                 self.books,
                 self.collections,
+                set(),
                 self.apply_callback,
             )
 
             dialog._create_collection()
 
             message_box.warning.assert_called_once()
+
+    def test_excluded_collection_header_is_disabled(self):
+        dialog = CollectionGridDialog(
+            self.books,
+            self.collections,
+            {"Fantasía"},
+            self.apply_callback,
+        )
+
+        fantasia_buttons = [
+            item.widget()
+            for item in dialog.grid_layout.items
+            if getattr(item.widget(), "text_value", None) == "Fantasía"
+        ]
+
+        self.assertGreater(
+            len(fantasia_buttons),
+            0,
+        )
+
+        self.assertFalse(
+            fantasia_buttons[0].enabled,
+        )
+
+    def test_excluded_collection_membership_buttons_are_disabled(self):
+        dialog = CollectionGridDialog(
+            self.books,
+            self.collections,
+            {"Fantasía"},
+            self.apply_callback,
+        )
+
+        dialog._clear_grid()
+
+        dialog._draw_headers(
+            ["Fantasía"],
+        )
+
+        dialog._draw_books(
+            self.books,
+            ["Fantasía"],
+        )
+
+        membership_buttons = [
+            item.widget()
+            for item in dialog.grid_layout.items
+            if getattr(item.widget(), "text_value", None) in {"✔", " "}
+        ]
+
+        self.assertEqual(
+            len(membership_buttons),
+            len(self.books),
+        )
+
+        self.assertTrue(
+            all(not button.enabled for button in membership_buttons),
+        )
+
+    def test_non_excluded_collection_buttons_remain_enabled(self):
+        dialog = CollectionGridDialog(
+            self.books,
+            self.collections,
+            {"Fantasía"},
+            self.apply_callback,
+        )
+
+        historia_buttons = [
+            item.widget()
+            for item in dialog.grid_layout.items
+            if getattr(item.widget(), "text_value", None) == "Historia"
+        ]
+
+        self.assertGreater(
+            len(historia_buttons),
+            0,
+        )
+
+        self.assertTrue(
+            all(button.enabled for button in historia_buttons),
+        )
 
 
 if __name__ == "__main__":

@@ -32,8 +32,14 @@ class CollectionGridDialog(QDialog):
         self,
         books: list[GridBook],
         collections: set[str],
+        excluded_collections: set[str],
         apply_callback: Callable[
-            [dict[int, tuple[str, ...]]],
+            [
+                dict[int, frozenset[str]],
+                dict[int, set[str]],
+                set[str],
+                set[str],
+            ],
             None,
         ],
         parent=None,
@@ -54,10 +60,13 @@ class CollectionGridDialog(QDialog):
         self.state = CollectionGridState(
             books,
             collections,
+            excluded_collections,
         )
 
         self._book_query = ""
         self._collection_query = ""
+
+        self._selected_collection: str | None = None
 
         self._current_book_page = 0
         self._current_collection_page = 0
@@ -144,6 +153,8 @@ class CollectionGridDialog(QDialog):
             filters_layout,
         )
 
+        collections_actions_layout = QHBoxLayout()
+
         self.new_collection_button = QPushButton(
             "+ New collection",
         )
@@ -152,8 +163,30 @@ class CollectionGridDialog(QDialog):
             self._create_collection,
         )
 
-        main_layout.addWidget(
+        collections_actions_layout.addWidget(
             self.new_collection_button,
+        )
+
+        self.remove_collection_button = QPushButton(
+            "Remove collection",
+        )
+
+        self.remove_collection_button.clicked.connect(
+            self._remove_collection,
+        )
+
+        self.remove_collection_button.setEnabled(
+            False,
+        )
+
+        collections_actions_layout.addWidget(
+            self.remove_collection_button,
+        )
+
+        collections_actions_layout.addStretch()
+
+        main_layout.addLayout(
+            collections_actions_layout,
         )
 
         self.scroll_area = QScrollArea()
@@ -325,7 +358,7 @@ class CollectionGridDialog(QDialog):
         self._refresh_grid()
 
     # ========================================================================
-    # Collection creation
+    # Collection creation / removal
     # ========================================================================
 
     def _create_collection(self) -> None:
@@ -356,6 +389,39 @@ class CollectionGridDialog(QDialog):
         self._current_collection_page = 0
         self._refresh_grid()
 
+    def _remove_collection(self) -> None:
+        collection_name = self._selected_collection
+
+        if collection_name is None:
+            return
+
+        answer = QMessageBox.question(
+            self,
+            "Remove collection",
+            (f'Are you sure you want to remove the collection "{collection_name}"?'),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+
+        if answer != QMessageBox.Yes:
+            return
+
+        try:
+            self.state.remove_collection(
+                collection_name,
+            )
+        except (KeyError, ValueError) as error:
+            QMessageBox.warning(
+                self,
+                "Cannot remove collection",
+                str(error),
+            )
+            return
+
+        self._selected_collection = None
+
+        self._refresh_grid()
+
     # ========================================================================
     # Grid
     # ========================================================================
@@ -380,6 +446,9 @@ class CollectionGridDialog(QDialog):
             list(self.state.collections),
             self._collection_query,
         )
+
+        if self._selected_collection not in collections:
+            self._selected_collection = None
 
         book_page = self._get_page(
             books,
@@ -408,6 +477,7 @@ class CollectionGridDialog(QDialog):
         )
 
         self._update_pending_status()
+        self._update_remove_collection_button()
 
     def _clear_grid(self) -> None:
         while self.grid_layout.count():
@@ -443,19 +513,57 @@ class CollectionGridDialog(QDialog):
             collections,
             start=1,
         ):
-            label = QLabel(
-                f"<b>{collection_name}</b>",
+            button = QPushButton(
+                collection_name,
             )
 
-            label.setWordWrap(
+            button.setCheckable(
                 True,
             )
 
+            button.setCheckable(
+                True,
+            )
+
+            button.setEnabled(
+                collection_name not in self.state.excluded_collections,
+            )
+
+            button.clicked.connect(
+                lambda checked, collection=collection_name: self._collection_selected(
+                    collection,
+                    checked,
+                )
+            )
+
+            button.setMinimumSize(
+                50,
+                36,
+            )
+
             self.grid_layout.addWidget(
-                label,
+                button,
                 0,
                 column,
             )
+
+    def _collection_selected(
+        self,
+        collection_name: str,
+        checked: bool,
+    ) -> None:
+        if checked:
+            self._selected_collection = collection_name
+        else:
+            if self._selected_collection == collection_name:
+                self._selected_collection = None
+
+        self._update_remove_collection_button()
+
+    def _update_remove_collection_button(self) -> None:
+        self.remove_collection_button.setEnabled(
+            self._selected_collection is not None,
+        )
 
     def _draw_books(
         self,
@@ -490,6 +598,10 @@ class CollectionGridDialog(QDialog):
                     True,
                 )
 
+                button.setEnabled(
+                    collection_name not in self.state.excluded_collections,
+                )
+
                 button.setChecked(
                     self.state.is_member(
                         book.book_id,
@@ -509,7 +621,7 @@ class CollectionGridDialog(QDialog):
                             checked,
                             widget,
                         )
-                    ),
+                    )
                 )
 
                 button.setMinimumSize(
@@ -545,6 +657,7 @@ class CollectionGridDialog(QDialog):
     # ========================================================================
     # Pagination
     # ========================================================================
+
     def _previous_book_page(self) -> None:
         books = filter_books(
             self.state.books,
@@ -724,15 +837,11 @@ class CollectionGridDialog(QDialog):
             True,
         )
 
-    def _apply_changes(self) -> None:
+    def _apply_changes(self):
         try:
-            self.state.remove_unused_pending_collections()
-
-            values = self.state.build_calibre_values()
-
-            if values:
+            if self.state.has_pending_changes():
                 self._apply_callback(
-                    values,
+                    *self.state.build_pending_state(),
                 )
 
             self.state.commit()
@@ -740,10 +849,9 @@ class CollectionGridDialog(QDialog):
         except Exception as error:  # noqa: BLE001
             QMessageBox.critical(
                 self,
-                "Could not apply changes",
+                "KOReader Collections",
                 str(error),
             )
-
             return
 
         self._refresh_grid()

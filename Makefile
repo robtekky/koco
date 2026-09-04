@@ -12,13 +12,17 @@ format-check:
 type-check:
 	pyright
 
-check: test lint format-check type-check
+coverage:
+	coverage erase
+	coverage run -m unittest discover -s . -p 'test_*.py'
+	coverage report -m
+
+check: test lint format-check type-check coverage
 
 zip:
-	rm -f koreader_collections.zip
-	zip -r koreader_collections.zip \
+	rm -f calibre-koreader-collections.zip
+	zip -r calibre-koreader-collections.zip \
 		*.py \
-		pyproject.toml \
 		plugin-import-name-koreader_collections.txt \
-		README.md \
 		images/icon.png
+

@@ -1,436 +1,702 @@
-# KOReader Collections (KoCo)
+# Calibre KOReader Collections
 
-**KOReader Collections** (short name: **KoCo**) is a Calibre plugin that synchronizes book membership in Calibre collections with [KOReader](https://koreader.rocks/).
+**Calibre plugin for synchronizing KOReader collections with a Calibre custom column.**
 
-> ⚠️ **Beta software — v0.1.0**
+> **Status: Beta**
 >
-> KoCo is currently beta software. It may contain bugs, unexpected behavior, or other issues. Use it at your own risk and keep appropriate backups of your Calibre library and KOReader data.
+> The plugin is functional and tested, but the project is still under active development. Back up your Calibre library before using it.
 
----
+## Requirements
 
-## What does KoCo do?
+* **Calibre** with support for the KOReader collection synchronization protocol.
 
-KoCo synchronizes the collection membership of books between:
+  * The required `GET_COLLECTIONS` and `UPDATE_COLLECTIONS` opcodes have been merged upstream into Calibre's `master` branch.
+  * A stable Calibre release containing those changes may still be pending.
+* **KOReader** with support for the same collection synchronization protocol.
 
-- Calibre, using the `#koreader_collections` custom column.
-- KOReader, using its `collection.lua` file.
+  * The KOReader-side implementation is currently under upstream review and may not yet be included in an official stable release.
+* The KOReader device must be connected to Calibre using Calibre's normal **wireless device connection mechanism**.
+* The KOReader side of the protocol is implemented in `calibre.koplugin`. No separate KOReader plugin is required.
+
+## Tested environment
+
+The plugin has been developed and tested primarily in:
+
+* Calibre 9.14
+* Kindle 6th generation running KOReader
+* Linux development environment
+
+The plugin itself runs inside Calibre and is intended to work on the platforms supported by Calibre.
+
+## Architecture
+
+The synchronization model is intentionally simple:
+
+* **Base state** represents the last known state of KOReader used as the reference for synchronization.
+* **Desired state** is the current collection state represented by Calibre and is authoritative when updating KOReader.
+* **Pending changes** are the Calibre changes made since the current base was established.
+* A new `GET_COLLECTIONS` replaces the old base with the newly retrieved KOReader state and reapplies any pending Calibre changes on top of it.
+* `UPDATE_COLLECTIONS` makes KOReader match the desired Calibre state.
+
+
+```mermaid
+flowchart LR
+    K["KOReader<br/><br/>Current collection state"]
+
+    subgraph C["Calibre + Calibre KOReader Collections"]
+        B["BASE STATE<br/><br/>Last known KOReader state"]
+        P["PENDING CALIBRE CHANGES<br/><br/>Changes made since the previous base"]
+        D["DESIRED STATE<br/><br/>Authoritative target for UPDATE"]
+    end
+
+    K -->|"GET_COLLECTIONS"| B
+    B -->|"new base + pending changes"| D
+    P -->|"reapply pending changes"| D
+    D -->|"UPDATE_COLLECTIONS"| K
+
+    K -.->|"Force GET<br/>replace old base"| B
+```
+
+The important distinction is that a new GET does **not** simply overwrite Calibre with whatever is currently on KOReader. If the user has already made changes in Calibre since the previous base, those changes are preserved and reapplied to the newly retrieved KOReader state.
+
+## What the plugin does
+
+The plugin synchronizes only the following aspects of KOReader collections:
+
+* Collection names and existence
+* Book membership in collections
+
+It does **not** synchronize or modify collection metadata such as:
+
+* `order`
+* `coll_settings`
+* Other KOReader-specific collection metadata
+
+The synchronization is therefore deliberately limited to the logical relationship:
+
+```text
+collection <-> books
+```
+
+KOReader remains responsible for its own collection metadata.
+
+## First connection
+
+When the KOReader device is connected for the first time, the plugin performs a `GET_COLLECTIONS`.
+
+This retrieves the complete current collection state from KOReader and establishes the initial Calibre base state.
+
+The initial synchronization therefore starts conceptually as:
+
+```text
+Before first GET:
+
+KOReader:       { current collections }
+Calibre base:   {}
+Calibre desired:{}
+
+After first GET:
+
+KOReader:       { current collections }
+Calibre base:   { current collections }
+Calibre desired:{ current collections }
+```
+
+The initial GET **does not modify KOReader**.
+
+It modifies the Calibre-side representation so that it starts from the state actually found on the device.
+
+Empty KOReader collections are included.
+
+From that point onward, the normal workflow is:
+
+1. Retrieve the current KOReader state with `GET_COLLECTIONS`.
+2. Make collection changes in Calibre's Grid/custom column.
+3. Apply those changes to Calibre.
+4. Send an explicit `UPDATE_COLLECTIONS` when the user wants to modify KOReader.
+
+## Installation and first use
+
+### 1. Install the Calibre plugin
+
+Install the plugin through Calibre's normal plugin installation mechanism.
+
+### 2. Configure the plugin
+
+Configure:
+
+* The custom column heading used to store KOReader collections.
+* Collections that should be excluded from synchronization.
+
+The default custom column heading is:
+
+```text
+KOReader Collections
+```
+
+with the internal label:
+
+```text
+#koreader_collections
+```
+
+### 3. Connect KOReader to Calibre
+
+Connect the device to Calibre using Calibre's normal wireless device connection mechanism.
+
+Once the device is recognized, the plugin performs an initial `GET_COLLECTIONS`.
+
+The retrieved state becomes the new base state in Calibre.
+
+No `UPDATE_COLLECTIONS` is performed merely by connecting the device.
+
+If the configured custom column does not exist, the plugin creates it and asks Calibre to be restarted before continuing.
+
+If a column with the configured name already exists but cannot be identified as the plugin's own column, the plugin does not take ownership of it and initialization cannot continue.
+
+### 4. Review the imported collections
+
+The collections returned by KOReader are imported into the Calibre representation.
+
+Empty collections are preserved as collection names even though a Calibre custom column cannot represent an empty collection directly.
+
+### 5. Edit collections in the Grid
+
+Use the plugin's collection Grid to:
+
+* Add a book to a collection
+* Remove a book from a collection
+* Create a collection
+* Remove a collection
+
+The Grid also provides filters for selecting which collections and books are displayed.
+
+These changes modify the **desired Calibre state**.
+
+They do not modify KOReader.
+
+Click **Apply** to save the changes to Calibre.
+
+### 6. Update KOReader
+
+When the desired Calibre state is ready, use **Update KOReader**.
+
+The plugin compares the desired Calibre state with the current base state and generates the required collection changes.
+
+It then sends `UPDATE_COLLECTIONS` to KOReader.
+
+After a successful update, KOReader matches the desired Calibre state.
+
+Because the update is successful, the plugin also knows that this resulting state is now the current KOReader state for the active synchronization session.
+
+## Normal workflow
 
 The intended workflow is:
 
 ```text
-Calibre
+Connect KOReader
+       │
+       ▼
+ GET_COLLECTIONS
+       │
+       ▼
+ Establish / refresh base state
+       │
+       ▼
+ Edit collections in Calibre
+       │
+       ▼
+      Apply
+       │
+       ▼
+ Desired Calibre state
+       │
+       ▼
+ Update KOReader
+       │
+       ▼
+ UPDATE_COLLECTIONS
+       │
+       ▼
+ KOReader matches desired state
+```
+
+If KOReader may have been modified directly since the last GET, use **Force GET** before updating it. `UPDATE_COLLECTIONS` does not implicitly retrieve a fresh KOReader state first.
+
+## Actions
+
+| Action                   |                               Calibre |     KOReader |
+| ------------------------ | ------------------------------------: | -----------: |
+| Initial connection / GET |              Changes collection state | Not modified |
+| **Force GET**            | Changes base/desired collection state | Not modified |
+| **Apply**                |                   Saves desired state | Not modified |
+| **Update KOReader**      |                          Not modified |      Updated |
+
+The important distinction is that **GET is read-only with respect to KOReader**, while **UPDATE is write-only with respect to KOReader**.
+
+## GET_COLLECTIONS
+
+`GET_COLLECTIONS` retrieves the complete current collection state from KOReader.
+
+The response contains:
+
+```text
+collection name -> book paths
+```
+
+Book paths are relative to the KOReader home directory.
+
+Empty collections are included.
+
+Collection metadata is not returned because metadata is outside the scope of this synchronization protocol.
+
+### GET and the base state
+
+Every successful `GET_COLLECTIONS` establishes a new base state.
+
+The previous base is no longer used as the current KOReader base.
+
+If there are no pending Calibre changes, the newly retrieved KOReader state simply becomes the new desired state as well.
+
+If there are pending Calibre changes, those changes are calculated relative to the previous base and reapplied to the new KOReader state.
+
+### Force GET
+
+**Force GET** is useful when KOReader may have changed independently of Calibre.
+
+For example, suppose the current state is:
+
+```text
+KOReader / base:
+    fiction   -> A, B
+    history   -> C
+
+Calibre desired:
+    fiction   -> A
+    history   -> C
+    new_collection -> D
+```
+
+The pending Calibre changes are:
+
+```text
+fiction:
+    remove B
+
+new_collection:
+    create collection
+    add D
+```
+
+Now suppose the user creates a new collection directly in KOReader:
+
+```text
+KOReader:
+    fiction           -> A, B
+    history           -> C
+    kindle_collection -> E
+```
+
+A Force GET retrieves that complete state and replaces the old base.
+
+The plugin then reapplies the pending Calibre changes:
+
+```text
+New desired state:
+
+fiction:
+    A
+
+history:
+    C
+
+kindle_collection:
+    E
+
+new_collection:
+    D
+```
+
+The important point is that `kindle_collection`, which was created directly in KOReader, is preserved because it was part of the newly retrieved base.
+
+At the same time, the pending Calibre changes are not lost.
+
+The resulting desired state is stored in Calibre. It is **not** sent to KOReader by the Force GET itself.
+
+A later **Update KOReader** is required to apply that desired state to the device.
+
+## UPDATE_COLLECTIONS
+
+`UPDATE_COLLECTIONS` uses the desired Calibre state as its authoritative target.
+
+The operation:
+
+* Creates Calibre collections that do not exist in KOReader.
+* Creates empty collections when required.
+* Adds missing book memberships.
+* Removes unwanted book memberships.
+* Removes KOReader collections that are absent from the desired Calibre state.
+* Removes empty KOReader collections when they are absent from the desired Calibre state.
+* Preserves collection metadata.
+* Leaves excluded collections completely untouched.
+
+The plugin does not modify Calibre as part of `UPDATE_COLLECTIONS`.
+
+### KOReader-only collections
+
+A collection existing only in KOReader is not automatically considered protected.
+
+If it is not present in the desired Calibre state, it is removed during `UPDATE_COLLECTIONS`.
+
+This also applies to collections created manually in KOReader.
+
+If a manually created collection should be retained, it must therefore be represented in the desired Calibre state or excluded from synchronization.
+
+### Empty collections
+
+Empty collections are fully supported.
+
+For example, a Calibre collection with no books can still result in an empty KOReader collection being created.
+
+Likewise, an empty KOReader collection that is no longer present in the desired Calibre state can be removed.
+
+## Force GET versus Update KOReader
+
+These two operations intentionally have opposite roles.
+
+### Force GET
+
+```text
+KOReader
    │
-   │  #koreader_collections
+   │ complete current state
    ▼
-KOReader Collections (KoCo)
+Calibre base
    │
-   │  collection.lua
+   │ reapply pending Calibre changes
+   ▼
+Calibre desired
+```
+
+It is useful when KOReader may have changed independently.
+
+It never writes to KOReader.
+
+### Update KOReader
+
+```text
+Calibre desired
+   │
+   │ calculate differences
+   ▼
+UPDATE_COLLECTIONS
+   │
    ▼
 KOReader
 ```
 
-KoCo is designed specifically to synchronize **collection membership**.
+It makes KOReader match Calibre.
 
-It does **not** attempt to synchronize arbitrary collection metadata.
+It does not perform an implicit GET first.
 
-In particular, KoCo does not modify or delete collection metadata such as the collection-level `or
-der` setting.
+If the user wants changes made directly in KOReader to be incorporated before an update, **Force GET should be used first**.
 
-Existing book-level `order` values are preserved when modifying existing collections.
+## No persistent collection snapshot
 
-Manual KOReader collections that are empty are preserved and are never automatically deleted by KoCo.
+The plugin does not maintain a persistent historical snapshot of KOReader collections.
 
----
+It does not keep:
 
-## Beta status
+* A permanent list of collections created by the plugin
+* A historical collection database
+* A persistent "managed collections" snapshot
+* A separate persistent KOReader collection authority
 
-This is an early public release.
-
-Although KoCo includes automated tests and has been tested with a real Kindle/KOReader setup, it should still be considered **beta software**.
-
-Unexpected situations may occur depending on:
-
-- the Calibre version and database state;
-- the KOReader version;
-- the contents and structure of `collection.lua`;
-- existing custom columns;
-- unusual book filenames or metadata;
-- other plugins or modifications installed on the device.
-
-Do not rely on KoCo as your only copy of important data.
-
----
-
-## Disclaimer
-
-KoCo is provided **as-is, without warranty of any kind**, to the maximum extent permitted by applicable law.
-
-The author assumes no responsibility for:
-
-- loss or corruption of data;
-- incorrect collection assignments;
-- damage to `collection.lua`;
-- damage to a Calibre library or database;
-- malfunction of Calibre, KOReader, or the Kindle device;
-- any other direct or indirect consequences resulting from the use of this plugin.
-
-You are responsible for maintaining appropriate backups before using KoCo.
-
-By using KoCo, you acknowledge and accept these risks.
-
----
-
-## Recovery
-
-KoCo takes several precautions before modifying `collection.lua`.
-
-Before writing a changed `collection.lua`, KoCo creates a backup and maintains up to five rotating backups:
+The model is instead:
 
 ```text
-collection.lua.calibre-plugin.1
-collection.lua.calibre-plugin.2
-collection.lua.calibre-plugin.3
-collection.lua.calibre-plugin.4
-collection.lua.calibre-plugin.5
+GET_COLLECTIONS
+      │
+      ▼
+ current KOReader state
+      │
+      ▼
+     BASE
+      │
+      │ + pending Calibre changes
+      ▼
+   DESIRED
+      │
+      ▼
+UPDATE_COLLECTIONS
+      │
+      ▼
+   KOReader
 ```
 
-The `.1` file is always the most recent backup.
-
-Before considering a write successful, KoCo reads the file back from the device and verifies that its contents exactly match the data that was written.
-
-If verification of a new `collection.lua` fails, KoCo automatically restores the most recent backup.
-
-### Manual recovery
-
-If manual recovery is ever necessary, restore the most recent backup:
-
-```text
-collection.lua.calibre-plugin.1
-```
-
-over:
-
-```text
-collection.lua
-```
-
-on the KOReader device.
-
-In other words:
-
-```text
-collection.lua.calibre-plugin.1
-        ↓
-collection.lua
-```
-
-After restoring the file, restart KOReader before attempting another synchronization.
-
-When performing manual recovery, make sure KOReader is not simultaneously modifying the collection file.
-
-KoCo's automatic backup mechanism is an additional safety measure, **not a replacement for your own backups**.
-
----
-
-## Requirements
-
-KoCo requires:
-
-- Calibre
-- KOReader
-- A device on which KOReader stores its collections in `collection.lua`
-
-KoCo is intended for use with a KOReader installation where the Calibre plugin can access the device through Calibre's device connection.
-
-No host-specific filesystem path is required by the plugin.
-
----
-
-## Tested environment
-
-The current beta release has been tested on the following setup:
-
-| Component | Tested version |
-|---|---|
-| Operating system | CachyOS |
-| Linux kernel | 7.2.2-1-cachyos |
-| Calibre | 9.14 |
-| Kindle | PW 6th generation, firmware 5.12.2.2 |
-| KOReader | v2026.07.2 |
-
-The plugin has been tested with a real Kindle device using the versions listed above.
-
-This does **not** imply that these are the only supported versions, nor does it guarantee compatibility with other versions or devices.
-
-### Platform support
-
-The current release has been tested only on Linux:
-
-- **Linux:** Tested on CachyOS with the versions listed above.
-- **Windows:** Not yet tested. Windows support will be tested before considering it validated.
-- **macOS:** Not currently testable by the author, so macOS compatibility has not been verified.
-
-Compatibility with platforms other than the tested Linux environment should therefore be considered **unverified** in this beta release.
-
----
-
-## Installation
-
-Install the plugin through Calibre's plugin installation mechanism using the supplied plugin ZIP.
-
-After installation, connect the KOReader device through Calibre and run **KOReader Collections**.
-
-### First installation
-
-The first installation is intentionally performed in two phases.
-
-During these two phases, **the collections currently stored in KOReader on the device are used as the initial source of truth**.
-
-This is a deliberate exception to the normal synchronization model. Once initialization has been completed, **Calibre becomes the source of truth for collection membership**.
-
-#### Phase 1
-
-On the first run, KoCo:
-
-1. Reads the collections currently present in KOReader on the device.
-2. Creates the Calibre custom column with the internal lookup name:
-
-   ```text
-   #koreader_collections
-   ```
-
-3. Records the collections that KoCo will manage.
-4. Stops and asks you to restart Calibre completely.
-
-This restart is required so that Calibre reloads its database metadata and recognizes the newly created custom column.
-
-No collection membership is changed in KOReader during this phase.
-
-#### Phase 2
-
-After restarting Calibre and reconnecting the device, run KoCo again.
-
-KoCo then uses the **current KOReader collection membership on the device** to initialize the new Calibre column.
-
-It:
-
-1. Reads the existing KOReader collection membership.
-2. Resolves books that can be matched to Calibre.
-3. Initializes `#koreader_collections` with those existing collection memberships.
-4. Marks the initial synchronization state as initialized.
-
-No synchronization diff is applied to KOReader during this phase.
-
-#### After initialization
-
-Once Phase 2 has completed, the synchronization model changes:
-
-**Calibre becomes the source of truth for collection membership.**
-
-From this point onward, changes made to the `#koreader_collections` column in Calibre are reflected in KOReader on the device the next time KoCo synchronizes.
-
-The normal direction of synchronization is therefore:
-
-```text
-Calibre
-#koreader_collections
-        │
-        │ collection membership
-        ▼
-      KoCo
-        │
-        ▼
-KOReader on device
-```
-
-Changes made directly to collection membership in KOReader are **not treated as the source of truth** after initialization.
-
-This does not mean that KoCo takes ownership of all KOReader collection metadata. Its scope remains limited to **book membership in collections**. Collection metadata such as collection-level `order` is preserved.
-
----
+The base is a synchronization reference for the current state of the plugin, not a permanent historical record.
 
 ## Calibre custom column
 
-KoCo uses this **fixed internal lookup name**:
+The plugin uses a Calibre custom column to represent collection membership.
+
+Default configuration:
 
 ```text
-#koreader_collections
+Display name: KOReader Collections
+Internal label: #koreader_collections
 ```
 
-The internal lookup name is not configurable.
+The custom column contains the collection names associated with each Calibre book.
 
-The visible Calibre column heading **is configurable** from the plugin settings.
+### Empty collections
 
-The default heading is:
+Because a Calibre custom column is attached to books, it cannot by itself represent a collection containing zero books.
+
+Empty collection names are therefore stored separately by the plugin.
+
+This allows the plugin to distinguish:
 
 ```text
-KOReader Collections
+collection does not exist
 ```
 
-For example, it can be changed to:
+from:
 
 ```text
-Colecciones de KOReader
+collection exists but currently contains no books
 ```
 
-The visible heading may change, but the internal lookup name remains:
+### Existing custom columns
+
+If the configured column does not exist, the plugin creates it.
+
+If a column with the configured name already exists but cannot be identified as belonging to this plugin, the plugin does not take it over.
+
+This prevents accidental modification of an unrelated Calibre custom column.
+
+## Collection Grid
+
+The collection Grid provides a book-oriented view of the desired collection state.
+
+Rows represent Calibre books.
+
+Columns represent collections.
+
+The Grid can be used to:
+
+* Add or remove book membership
+* Create collections
+* Remove collections
+* Filter the displayed books
+* Filter the displayed collections
+
+Changes made in the Grid update the desired Calibre state.
+
+They are not sent to KOReader until **Update KOReader** is explicitly requested.
+
+Clicking **Apply** only saves the changes to Calibre.
+
+## Excluding collections
+
+Collections can be excluded from synchronization.
+
+Excluded collections are treated as completely outside the synchronization contract.
+
+The plugin does not:
+
+* Create them
+* Remove them
+* Add memberships
+* Remove memberships
+* Calculate membership differences for them
+
+When a new KOReader state is retrieved, excluded collections are preserved independently of the Calibre desired state.
+
+This allows KOReader-only collections to coexist with the collections managed by Calibre.
+
+## Book resolution
+
+The synchronization operates on books that can be resolved between Calibre and the connected KOReader device.
+
+### Calibre books not found on KOReader
+
+A Calibre book that cannot be resolved to a book on the connected device cannot contribute a device-side membership.
+
+It is therefore ignored when constructing the KOReader update.
+
+This does not remove the book or its Calibre collection membership from Calibre.
+
+### KOReader books not found in Calibre
+
+A KOReader book that cannot be resolved to a Calibre book is not imported as a Calibre book membership.
+
+It therefore cannot be represented as a Calibre collection membership.
+
+During a later `UPDATE_COLLECTIONS`, collection membership is still determined by the desired Calibre state; an unresolved KOReader book is not treated as a special protected membership.
+
+## Synchronization rules
+
+The following rules define the synchronization contract.
+
+1. `GET_COLLECTIONS` retrieves the complete current KOReader collection state.
+2. Empty KOReader collections are included.
+3. A successful GET establishes a new KOReader base state.
+4. The previous base is discarded as the current synchronization reference.
+5. Direct KOReader changes that are present in the new GET therefore become part of the new base.
+6. Pending Calibre changes made since the previous base are reapplied to the new base.
+7. The resulting state becomes the new desired Calibre state.
+8. A GET never modifies KOReader.
+9. The Grid represents the desired Calibre state.
+10. **Apply** saves desired collection changes to Calibre only.
+11. `UPDATE_COLLECTIONS` uses the desired Calibre state as its authoritative target.
+12. Collections present in Calibre but absent from KOReader are created.
+13. Calibre-only empty collections are created.
+14. Collections present in KOReader but absent from desired Calibre state are removed.
+15. Empty KOReader-only collections are also removed.
+16. Manually created KOReader collections receive no special preservation treatment unless they are excluded or represented in the desired Calibre state.
+17. Collection metadata is never modified by synchronization.
+18. Collection order is never modified by synchronization.
+19. Other KOReader collection settings such as `coll_settings` are never modified.
+20. Excluded collections are completely outside the synchronization process.
+21. Calibre books that cannot be resolved to the connected device are ignored when constructing device-side membership changes.
+22. KOReader books that cannot be resolved to Calibre are not imported into Calibre.
+23. Connecting the device performs a GET/base refresh, not an UPDATE.
+24. Force GET performs the same kind of complete retrieval explicitly requested by the user.
+25. `UPDATE_COLLECTIONS` does not implicitly perform a GET.
+26. If KOReader may have changed directly since the last GET, Force GET should be used before updating if those changes should be incorporated.
+27. If the desired state already matches the known KOReader state, no collection update is required.
+28. After a successful UPDATE, the resulting desired state is known to match KOReader and can be used as the current synchronization base for the active session.
+
+## Protocol
+
+The collection synchronization protocol adds two operations to the Calibre/KOReader wireless connection.
+
+| Operation            | Opcode | Direction          | Purpose                                                  |
+| -------------------- | -----: | ------------------ | -------------------------------------------------------- |
+| `GET_COLLECTIONS`    |   `21` | KOReader → Calibre | Retrieve the complete current KOReader collection state  |
+| `UPDATE_COLLECTIONS` |   `22` | Calibre → KOReader | Make KOReader match the desired Calibre collection state |
+
+The opcodes are registered in Calibre's Smart Device App driver and implemented by KOReader's `calibre.koplugin`.
+
+### GET_COLLECTIONS response
+
+The response represents collections as:
 
 ```text
-#koreader_collections
+collection name -> collection book paths
 ```
 
-### Existing column with the same lookup name
+Book paths are relative to the KOReader home directory.
 
-KoCo does not silently take ownership of an existing `#koreader_collections` column.
+Files outside the KOReader home directory are ignored.
 
-If that lookup name already exists and KoCo cannot establish that it belongs to an existing KoCo installation, the synchronization is stopped and the user is asked to resolve the conflict.
+Collection metadata is not transmitted.
 
-This is intentional: silently reusing an unrelated custom column could corrupt user data.
+### UPDATE_COLLECTIONS payload
 
-Existing KoCo installations can be recognized through the managed collection state stored on the KOReader device.
-
----
-
-## Configuration
-
-The plugin settings currently provide:
-
-### Calibre column heading
-
-The visible name of the `#koreader_collections` custom column.
-
-Default:
+The update payload can contain:
 
 ```text
-KOReader Collections
+add
+remove
+add_collections
+remove_collections
 ```
 
-### KOReader collections to ignore
+Conceptually:
 
-Collections listed here are excluded from synchronization.
+```text
+add:
+    collection -> books to add
 
-Excluded collections are not imported into Calibre and are not used when generating synchronization changes.
+remove:
+    collection -> books to remove
 
----
+add_collections:
+    collections to create
 
-## How synchronization works
+remove_collections:
+    collections to remove
+```
 
-KoCo compares:
+Collections are removed before additions and membership changes are applied.
 
-- collection membership stored in Calibre;
-- collection membership stored in KOReader.
+Collection creation supports empty collections.
 
-The synchronization changes only the books associated with collections.
+Only valid KOReader book paths are accepted for membership changes.
 
-For existing collections, KoCo preserves their existing metadata and formatting as much as possible.
+Existing collection metadata is preserved.
 
-In particular:
+## Development
 
-- collection-level `order` metadata is preserved;
-- existing book-level `order` values are preserved;
-- empty manual KOReader collections are preserved;
-- collections are not removed simply because they are absent from Calibre.
+The plugin is developed as a normal Calibre plugin and can be tested independently from the KOReader device.
 
-KoCo may add or remove individual book memberships as required by the synchronization.
+Run the test suite with:
 
----
+```bash
+python -m unittest discover -s . -p 'test_*.py'
+```
 
-## Multiple collections
+Run the static checks with:
 
-A book may belong to more than one collection.
+```bash
+ruff check .
+ruff format --check .
+pyright
+```
 
-KoCo preserves and synchronizes multiple collection memberships rather than assuming that each book can belong to only one collection.
+The project should pass all of the above checks before submitting changes.
 
----
+## Test coverage
 
-## Backups and changes
+The test suite covers the collection synchronization contract, including:
 
-KoCo does not rewrite `collection.lua` when there are no changes to apply.
+* Collection retrieval
+* Empty collections
+* Collections containing books
+* Ignoring files outside the KOReader home directory
+* Collection creation
+* Collection removal
+* Empty collection creation
+* Membership additions
+* Membership removals
+* Removal before additions
+* No-op updates
+* Collection metadata preservation
+* Unrelated collections
+* Invalid update payloads
+* Invalid collection paths
+* Nonexistent files
+* Calibre/KOReader book resolution
+* Base-state rebasing
+* Pending Calibre changes across a new GET
+* Excluded collections
 
-If there is a synchronization change:
+## Development environment
 
-1. the current `collection.lua` is backed up;
-2. the new content is generated in memory;
-3. the new file is written to the device;
-4. the written file is read back and verified;
-5. only after successful verification is the managed collection state updated.
+The plugin is developed in a POSIX-like environment such as Linux, macOS, or WSL.
 
-If the write verification fails, KoCo restores the previous backup.
+It runs inside Calibre and uses Calibre's existing device infrastructure for communication with KOReader.
 
----
-
-## Debugging
-
-KoCo includes diagnostic output intended to help investigate problems.
-
-When reporting an issue, include:
-
-- the Calibre version;
-- the KOReader version;
-- the device model;
-- the KoCo version;
-- the relevant Calibre/KoCo diagnostic output;
-- a description of what happened.
-
-Do not upload private books, personal metadata, or other sensitive information to an issue unless it is necessary.
-
----
-
-## Demo
-
-A short demonstration of the typical KoCo workflow will be added here.
-
-The planned demonstration will show:
-
-1. the collections currently visible in KOReader;
-2. the corresponding collection information in Calibre;
-3. a synchronization performed with KoCo;
-4. the resulting collections on KOReader.
-
----
-
-## Support and donations
-
-KoCo is free software developed as an independent project.
-
-If you find the plugin useful and would like to support its development, you can donate through the project's donation page:
-
-**[Support KoCo](DONATION_URL_TO_BE_ADDED)**
-
-Donations are completely optional and do not affect the functionality or licensing of the software.
-
----
-
-## License
-
-KOReader Collections (KoCo) is free software released under the:
-
-**GNU General Public License v3.0 or later (GPL-3.0-or-later).**
-
-See the [`LICENSE`](LICENSE) file for the complete license text.
-
----
+No additional KOReader-side plugin is required beyond the collection synchronization support implemented in `calibre.koplugin`.
 
 ## Contributing
 
-Bug reports, testing feedback, and improvements are welcome.
+Contributions, bug reports, test results, and improvements are welcome.
 
-Because KoCo is beta software, reports describing unexpected collection changes, synchronization problems, or recovery situations are particularly useful.
+When reporting synchronization problems, please include:
 
-Before submitting an issue, please make sure that:
+* Calibre version
+* KOReader version/build
+* Device model
+* Whether the problem occurred during GET, Force GET, Apply, or Update
+* The relevant collection configuration
+* Whether collections had been modified directly in KOReader
+* Relevant Calibre/plugin logs when available
 
-- your important data is backed up;
-- you are using the latest available KoCo release;
-- you can provide enough information to reproduce the problem.
+Please avoid sharing your Calibre library or personal book metadata unless it is necessary to reproduce the problem.
 
----
+## License
 
-## Version
-
-Current version:
-
-```text
-0.1.0
-```
-
-**Status:** Beta
+See the repository license for the terms applicable to this project.

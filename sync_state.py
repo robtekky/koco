@@ -1,148 +1,219 @@
-from .device import collection_book_path
-from .models import (
-    CalibreBook,
-    DeviceBook,
-    Diff,
-    KoreaderCollection,
-    KoreaderFile,
-    ManagedBook,
-    ParsedCollection,
-)
+from .models import CalibreBook, DeviceBook
 
 
-def build_koreader_state(
-    collections: dict[str, ParsedCollection],
-) -> dict[str, KoreaderCollection]:
-    """
-    Convert parsed collection.lua data into the KOReader state used by
-    the synchronizer.
-
-    The collection and book numeric indexes are preserved exactly.
-    """
-
-    result: dict[str, KoreaderCollection] = {}
-
-    for collection_name, data in collections.items():
-        files: dict[str, KoreaderFile] = {}
-
-        for original_path, entry in data["files"].items():
-            files[original_path] = {
-                "path": original_path,
-                "index": entry["index"],
-                "order": entry["order"],
-            }
-
-        result[collection_name] = {
-            "files": files,
-            "settings_order": data["settings_order"],
-        }
-
-    return result
-
-
-def build_managed_book_index(
+def build_calibre_lpaths_by_collection(
     calibre_books: dict[int, CalibreBook],
     device_books: dict[str, DeviceBook],
-) -> dict[str, ManagedBook]:
+) -> dict[str, set[str]]:
     """
-    Build the Calibre-book subset that can be resolved to a book on the
-    connected KOReader device.
+    Build the KOReader lpaths for each Calibre collection.
 
-    The resulting key is the KOReader lpath used in collection.lua.
+    Only books that can be resolved to a book on the connected KOReader
+    device participate.
     """
 
-    managed: dict[str, ManagedBook] = {}
+    result: dict[str, set[str]] = {}
 
-    for book_id, book in calibre_books.items():
+    for book in calibre_books.values():
         device_book = device_books.get(book["uuid"])
 
         if device_book is None:
             continue
 
-        lpath = collection_book_path(
-            device_book["lpath"],
-        )
+        lpath = device_book["lpath"]
 
-        managed[lpath] = {
-            "book_id": book_id,
-            "uuid": book["uuid"],
-            "path": lpath,
-            "collections": book["collections"],
-        }
-
-    return managed
-
-
-def build_diff(
-    calibre_collections: dict[str, set[int]],
-    managed_collections: set[str],
-    calibre_books: dict[int, CalibreBook],
-    device_books: dict[str, DeviceBook],
-    koreader_state: dict[str, KoreaderCollection],
-    excluded_collections: set[str],
-) -> Diff:
-    """
-    Calculate collection membership changes.
-
-    Only books that can be resolved to a connected KOReader device
-    participate in the comparison.
-
-    Collections in excluded_collections are ignored completely.
-
-    A managed collection may legitimately have no books assigned in
-    Calibre; it remains part of the comparison because managed_collections
-    is persisted independently.
-    """
-
-    managed_books = build_managed_book_index(
-        calibre_books,
-        device_books,
-    )
-
-    managed_lpaths_by_collection: dict[str, set[str]] = {}
-
-    for lpath, book in managed_books.items():
         for collection_name in book["collections"]:
-            managed_lpaths_by_collection.setdefault(
+            result.setdefault(
                 collection_name,
                 set(),
             ).add(lpath)
 
-    diff: Diff = {}
+    return result
 
-    all_collections = (set(calibre_collections) | set(managed_collections)) - set(
-        excluded_collections
-    )
 
-    for collection_name in sorted(
-        all_collections,
-        key=str.casefold,
-    ):
-        calibre_lpaths = managed_lpaths_by_collection.get(
+def rebase_calibre_collections(
+    previous_base: dict[str, set[int]],
+    current_desired: dict[str, set[int]],
+    new_base: dict[str, set[int]],
+    excluded_collections: set[str],
+) -> dict[str, set[int]]:
+    """
+    Rebase pending Calibre changes onto a new KOReader base.
+
+    ``previous_base`` is the KOReader state represented in Calibre before
+    the current pending Grid changes.
+
+    ``current_desired`` is the current Calibre desired state, including
+    changes made in the Grid since ``previous_base`` was established.
+
+    ``new_base`` is the newly retrieved complete KOReader state.
+
+    Changes made directly in KOReader since ``previous_base`` are preserved.
+    Pending Calibre changes are reapplied on top of ``new_base``.
+
+    Excluded collections are taken exclusively from ``new_base`` and are
+    never affected by Calibre changes.
+    """
+
+    previous_names = set(previous_base)
+    desired_names = set(current_desired)
+
+    added_collections = desired_names - previous_names
+    removed_collections = previous_names - desired_names
+
+    result: dict[str, set[int]] = {}
+
+    for collection_name, book_ids in new_base.items():
+        if collection_name in excluded_collections:
+            result[collection_name] = set(book_ids)
+            continue
+
+        if collection_name in removed_collections:
+            continue
+
+        if collection_name in added_collections:
+            result[collection_name] = set(current_desired[collection_name])
+            continue
+
+        previous_memberships = previous_base.get(
+            collection_name,
+            set(),
+        )
+        desired_memberships = current_desired.get(
             collection_name,
             set(),
         )
 
-        koreader_files = koreader_state.get(
+        pending_additions = desired_memberships - previous_memberships
+        pending_removals = previous_memberships - desired_memberships
+
+        memberships = (set(book_ids) | pending_additions) - pending_removals
+
+        result[collection_name] = memberships
+
+    # Collections created in Calibre since the previous base must survive
+    # even when they do not exist in the new KOReader base.
+    for collection_name in added_collections:
+        if collection_name in excluded_collections:
+            continue
+
+        if collection_name not in new_base:
+            result[collection_name] = set(current_desired[collection_name])
+
+    return result
+
+
+def build_sync_update(
+    calibre_collections: dict[str, set[int]],
+    calibre_books: dict[int, CalibreBook],
+    device_books: dict[str, DeviceBook],
+    koreader_collections: dict[str, set[str]],
+    excluded_collections: set[str],
+) -> dict[str, dict[str, set[str]] | set[str]]:
+    """
+    Build an UPDATE_COLLECTIONS payload that makes KOReader match Calibre.
+
+    GET_COLLECTIONS is the complete current KOReader state.
+
+    Collections present in KOReader but absent from Calibre are removed.
+    Collections present in Calibre but absent from KOReader are created.
+    Membership differences are synchronized directly.
+
+    Excluded collections are ignored completely.
+    """
+
+    calibre_lpaths = build_calibre_lpaths_by_collection(
+        calibre_books,
+        device_books,
+    )
+
+    managed_lpaths = {device_book["lpath"] for device_book in device_books.values()}
+
+    # Include collections that currently have no resolvable books.
+    desired_collections = set(calibre_collections) - excluded_collections
+
+    current_collections = set(koreader_collections) - excluded_collections
+
+    add_collections = desired_collections - current_collections
+
+    remove_collections = {
+        collection_name
+        for collection_name in current_collections - desired_collections
+        if koreader_collections[collection_name] <= managed_lpaths
+    }
+
+    add: dict[str, set[str]] = {}
+    remove: dict[str, set[str]] = {}
+
+    for collection_name in desired_collections & current_collections:
+        desired_files = calibre_lpaths.get(
             collection_name,
-            {},
-        ).get(
-            "files",
-            {},
+            set(),
+        )
+        current_files = koreader_collections[collection_name]
+
+        files_to_add = desired_files - current_files
+        files_to_remove = (current_files & managed_lpaths) - desired_files
+
+        if files_to_add:
+            add[collection_name] = files_to_add
+
+        if files_to_remove:
+            remove[collection_name] = files_to_remove
+
+    for collection_name in add_collections:
+        files = calibre_lpaths.get(
+            collection_name,
+            set(),
         )
 
-        # Only KOReader files that correspond to books managed by
-        # Calibre participate in the comparison.
-        managed_koreader_lpaths = set(koreader_files) & set(managed_books)
+        if files:
+            add[collection_name] = files
 
-        added_lpaths = calibre_lpaths - managed_koreader_lpaths
+    update: dict[str, dict[str, set[str]] | set[str]] = {}
 
-        removed_lpaths = managed_koreader_lpaths - calibre_lpaths
+    if add:
+        update["add"] = add
 
-        if added_lpaths or removed_lpaths:
-            diff[collection_name] = {
-                "added": {managed_books[lpath]["path"] for lpath in added_lpaths},
-                "removed": {koreader_files[lpath]["path"] for lpath in removed_lpaths},
-            }
+    if remove:
+        update["remove"] = remove
 
-    return diff
+    if add_collections:
+        update["add_collections"] = add_collections
+
+    if remove_collections:
+        update["remove_collections"] = remove_collections
+
+    return update
+
+
+def build_collection_update_payload(
+    update: dict[str, dict[str, set[str]] | set[str]],
+) -> dict[str, dict[str, list[str]] | list[str]]:
+    """
+    Convert the internal collection update representation into a JSON-native
+    protocol payload.
+
+    Internal sets are converted to lists because the wireless protocol must
+    send ordinary JSON arrays, not Calibre's special set representation.
+    """
+
+    payload: dict[str, dict[str, list[str]] | list[str]] = {}
+
+    for key, value in update.items():
+        if isinstance(value, set):
+            payload[key] = sorted(
+                value,
+                key=str.casefold,
+            )
+            continue
+
+        payload[key] = {
+            collection_name: sorted(
+                files,
+                key=str.casefold,
+            )
+            for collection_name, files in value.items()
+        }
+
+    return payload

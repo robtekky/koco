@@ -164,8 +164,6 @@ config = importlib.reload(config)
 
 ConfigWidget = config.ConfigWidget
 get_collection_column_name = config.get_collection_column_name
-is_collection_column_created = config.is_collection_column_created
-mark_collection_column_created = config.mark_collection_column_created
 prefs = config.prefs
 
 
@@ -173,10 +171,6 @@ class TestCollectionColumnPreferences(unittest.TestCase):
     def setUp(self):
         prefs.pop(
             "collection_column_name",
-            None,
-        )
-        prefs.pop(
-            "collection_column_created",
             None,
         )
 
@@ -202,27 +196,11 @@ class TestCollectionColumnPreferences(unittest.TestCase):
             "KOReader Collections",
         )
 
-    def test_collection_column_is_not_marked_as_created_by_default(self):
-        self.assertFalse(
-            is_collection_column_created(),
-        )
-
-    def test_collection_column_can_be_marked_as_created(self):
-        mark_collection_column_created()
-
-        self.assertTrue(
-            is_collection_column_created(),
-        )
-
 
 class TestConfigWidget(unittest.TestCase):
     def setUp(self):
         prefs.pop(
             "collection_column_name",
-            None,
-        )
-        prefs.pop(
-            "collection_column_created",
             None,
         )
 

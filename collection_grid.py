@@ -24,6 +24,7 @@ class CollectionGridState:
         self,
         books: list[GridBook],
         collections: set[str],
+        excluded_collections: set[str],
     ) -> None:
         self._books: dict[int, GridBook] = {book.book_id: book for book in books}
 
@@ -37,7 +38,15 @@ class CollectionGridState:
 
         self._collections: set[str] = set(collections)
 
+        self._excluded_collections: set[str] = set(
+            excluded_collections,
+        )
+
+        self._original_collections: set[str] = set(collections)
+
         self._new_collections: set[str] = set()
+
+        self._removed_collections: set[str] = set()
 
     @property
     def books(self) -> list[GridBook]:
@@ -50,6 +59,14 @@ class CollectionGridState:
     @property
     def new_collections(self) -> set[str]:
         return set(self._new_collections)
+
+    @property
+    def removed_collections(self) -> set[str]:
+        return set(self._removed_collections)
+
+    @property
+    def excluded_collections(self) -> set[str]:
+        return set(self._excluded_collections)
 
     def add_collection(
         self,
@@ -79,6 +96,23 @@ class CollectionGridState:
                 f'Collection "{existing_name}" already exists',
             )
 
+        removed_names = {name.casefold(): name for name in self._removed_collections}
+
+        removed_name = removed_names.get(
+            normalized_name.casefold(),
+        )
+
+        if removed_name is not None:
+            self._removed_collections.remove(
+                removed_name,
+            )
+
+            self._collections.add(
+                removed_name,
+            )
+
+            return removed_name
+
         self._collections.add(
             normalized_name,
         )
@@ -88,6 +122,44 @@ class CollectionGridState:
         )
 
         return normalized_name
+
+    def remove_collection(
+        self,
+        collection_name: str,
+    ) -> None:
+        """
+        Explicitly remove a collection from the grid.
+
+        The removal is kept as a pending explicit operation until Apply.
+        """
+
+        if collection_name not in self._collections:
+            raise KeyError(
+                f'Unknown collection "{collection_name}"',
+            )
+
+        if collection_name in self._excluded_collections:
+            raise ValueError(
+                f'Collection "{collection_name}" is excluded and cannot be removed',
+            )
+
+        self._collections.remove(
+            collection_name,
+        )
+
+        if collection_name in self._new_collections:
+            self._new_collections.remove(
+                collection_name,
+            )
+        else:
+            self._removed_collections.add(
+                collection_name,
+            )
+
+        for memberships in self._memberships.values():
+            memberships.discard(
+                collection_name,
+            )
 
     def is_member(
         self,
@@ -127,6 +199,11 @@ class CollectionGridState:
         if collection_name not in self._collections:
             raise KeyError(
                 f'Unknown collection "{collection_name}"',
+            )
+
+        if collection_name in self._excluded_collections:
+            raise ValueError(
+                f'Collection "{collection_name}" is excluded and cannot be modified',
             )
 
         if value:
@@ -180,10 +257,16 @@ class CollectionGridState:
 
     def pending_change_count(self) -> int:
         """
-        Return the number of individual membership changes.
+        Return the number of pending changes.
         """
 
-        count = 0
+        count = len(
+            self._new_collections,
+        )
+
+        count += len(
+            self._removed_collections,
+        )
 
         for book_id in self.changed_books():
             original = self._original_memberships[book_id]
@@ -201,12 +284,12 @@ class CollectionGridState:
         """
 
         return bool(
-            self.changed_books(),
+            self.changed_books() or self._new_collections or self._removed_collections
         )
 
     def commit(self) -> None:
         """
-        Make the current membership state the new baseline after Apply.
+        Make the current state the new baseline after Apply.
         """
 
         self._original_memberships = {
@@ -214,21 +297,29 @@ class CollectionGridState:
             for book_id, memberships in self._memberships.items()
         }
 
+        self._original_collections = set(
+            self._collections,
+        )
+
         self._new_collections.clear()
+        self._removed_collections.clear()
 
     def cancel_changes(self) -> None:
         """
-        Discard all membership changes made in the grid.
-
-        Newly created collections remain available in the grid because they
-        are part of the current dialog state. They can simply be discarded
-        when the dialog itself is closed.
+        Discard all changes made in the grid.
         """
 
         self._memberships = {
             book_id: set(memberships)
             for book_id, memberships in self._original_memberships.items()
         }
+
+        self._collections = set(
+            self._original_collections,
+        )
+
+        self._new_collections.clear()
+        self._removed_collections.clear()
 
     def build_calibre_values(self) -> dict[int, tuple[str, ...]]:
         """
@@ -247,30 +338,31 @@ class CollectionGridState:
             for book_id, memberships in self.pending_memberships().items()
         }
 
-    def remove_unused_pending_collections(self) -> None:
-        """
-        Remove newly-created collections that no longer have any book
-        assigned to them.
-        """
-
-        used_collections = {
-            collection_name
-            for memberships in self._memberships.values()
-            for collection_name in memberships
+    def original_memberships(self) -> dict[int, frozenset[str]]:
+        return {
+            book_id: frozenset(collections)
+            for book_id, collections in self._original_memberships.items()
         }
 
-        unused_new_collections = {
-            collection_name
-            for collection_name in self._new_collections
-            if collection_name not in used_collections
+    def current_memberships(self) -> dict[int, set[str]]:
+        return {
+            book_id: set(collections)
+            for book_id, collections in self._memberships.items()
         }
 
-        self._new_collections.difference_update(
-            unused_new_collections,
-        )
-
-        self._collections.difference_update(
-            unused_new_collections,
+    def build_pending_state(
+        self,
+    ) -> tuple[
+        dict[int, frozenset[str]],
+        dict[int, set[str]],
+        set[str],
+        set[str],
+    ]:
+        return (
+            self.original_memberships(),
+            self.current_memberships(),
+            self.new_collections,
+            self.removed_collections,
         )
 
 

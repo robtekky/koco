@@ -9,7 +9,6 @@ def _install_calibre_stubs():
     calibre.__path__ = []
 
     calibre_customize = types.ModuleType("calibre.customize")
-
     calibre_gui2 = types.ModuleType("calibre.gui2")
     calibre_gui2_actions = types.ModuleType("calibre.gui2.actions")
     calibre_gui2_device = types.ModuleType("calibre.gui2.device")
@@ -34,6 +33,8 @@ def _install_calibre_stubs():
     calibre_gui2.error_dialog = lambda *_args, **_kwargs: None
 
     calibre_gui2.info_dialog = lambda *_args, **_kwargs: None
+
+    calibre_gui2.show_restart_warning = lambda *_args, **_kwargs: False
 
     calibre_gui2.get_icons = lambda *_args, **_kwargs: None
 
@@ -157,6 +158,24 @@ def _install_calibre_stubs():
     qt_core.QMessageBox = DummyQtWidget
     qt_core.QScrollArea = DummyQtWidget
 
+    class QDialogButtonBox:
+        class ButtonRole:
+            AcceptRole = 0
+
+    class QIcon:
+        @staticmethod
+        def ic(*_args, **_kwargs):
+            return None
+
+    class QTimer:
+        @staticmethod
+        def singleShot(_msec, callback):
+            callback()
+
+    qt_core.QDialogButtonBox = QDialogButtonBox
+    qt_core.QIcon = QIcon
+    qt_core.QTimer = QTimer
+
     sys.modules.setdefault("calibre", calibre)
     sys.modules.setdefault("calibre.customize", calibre_customize)
     sys.modules.setdefault("calibre.gui2", calibre_gui2)
@@ -176,1068 +195,25 @@ _install_calibre_stubs()
 
 
 from calibre_plugins.koreader_collections.action import KOReaderCollections
-from calibre_plugins.koreader_collections.device import COLLECTION_PATH
 
 
 class TestSyncCollections(unittest.TestCase):
     @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.info_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_managed_collections_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.restore_collection_backup",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_text_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.backup_collection_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.apply_diff",
-        return_value=["NEW COLLECTION CONTENT"],
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_diff",
-        return_value={
-            "Test Collection": {
-                "added": {"book.epub"},
-                "removed": set(),
-            },
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_koreader_state",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.parse_collection_file",
-        return_value=(
-            ["ORIGINAL COLLECTION CONTENT"],
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_text_file",
-        return_value="ORIGINAL COLLECTION CONTENT",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {"Test Collection": set()},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_device_book_index",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_managed_collections",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": True,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    def test_restores_collection_when_write_verification_fails(
-        self,
-        get_excluded_collections,
-        get_koreader_device,
-        is_collection_column_created,
-        get_managed_collections,
-        build_device_book_index,
-        build_calibre_state,
-        has_collection_column,
-        read_text_file,
-        parse_collection_file,
-        build_koreader_state,
-        build_diff,
-        apply_diff,
-        backup_collection_file,
-        write_text_file,
-        restore_collection_backup,
-        write_managed_collections_file,
-        info_dialog,
-        error_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        def fail_collection_write(
-            _device,
-            path,
-            _text,
-        ):
-            if path == COLLECTION_PATH:
-                raise RuntimeError(
-                    "Device file verification failed",
-                )
-
-        write_text_file.side_effect = fail_collection_write
-
-        plugin.sync_collections()
-
-        backup_collection_file.assert_called_once_with(
-            device,
-        )
-
-        restore_collection_backup.assert_called_once_with(
-            device,
-        )
-
-        write_text_file.assert_called_once_with(
-            device,
-            COLLECTION_PATH,
-            "NEW COLLECTION CONTENT",
-        )
-
-        write_managed_collections_file.assert_not_called()
-
-        error_dialog.assert_called_once()
-
-        info_dialog.assert_not_called()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.info_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_managed_collections_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.restore_collection_backup",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_text_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.backup_collection_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.apply_diff",
-        return_value=["NEW COLLECTION CONTENT"],
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_diff",
-        return_value={
-            "Test Collection": {
-                "added": {"book.epub"},
-                "removed": set(),
-            },
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_koreader_state",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.parse_collection_file",
-        return_value=(
-            ["ORIGINAL COLLECTION CONTENT"],
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_text_file",
-        return_value="ORIGINAL COLLECTION CONTENT",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {"Test Collection": set()},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_device_book_index",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_managed_collections",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": True,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    def test_persists_managed_collections_after_successful_write(
-        self,
-        get_excluded_collections,
-        get_koreader_device,
-        is_collection_column_created,
-        get_managed_collections,
-        build_device_book_index,
-        build_calibre_state,
-        has_collection_column,
-        read_text_file,
-        parse_collection_file,
-        build_koreader_state,
-        build_diff,
-        apply_diff,
-        backup_collection_file,
-        write_text_file,
-        restore_collection_backup,
-        write_managed_collections_file,
-        info_dialog,
-        error_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        backup_collection_file.assert_called_once_with(
-            device,
-        )
-
-        write_text_file.assert_called_once_with(
-            device,
-            COLLECTION_PATH,
-            "NEW COLLECTION CONTENT",
-        )
-
-        write_managed_collections_file.assert_called_once_with(
-            device,
-            "../../koreader/settings/calibre-collections.json",
-            {"Test Collection"},
-            True,
-        )
-
-        restore_collection_backup.assert_not_called()
-
-        error_dialog.assert_not_called()
-
-        info_dialog.assert_called_once()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.info_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_managed_collections_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.restore_collection_backup",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_text_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.backup_collection_file",
-        side_effect=RuntimeError(
-            "Device file verification failed",
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.apply_diff",
-        return_value=["NEW COLLECTION CONTENT"],
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_diff",
-        return_value={
-            "Test Collection": {
-                "added": {"book.epub"},
-                "removed": set(),
-            },
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_koreader_state",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.parse_collection_file",
-        return_value=(
-            ["ORIGINAL COLLECTION CONTENT"],
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_text_file",
-        return_value="ORIGINAL COLLECTION CONTENT",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {"Test Collection": set()},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_device_book_index",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_managed_collections",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": True,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    def test_does_not_write_collection_when_backup_fails(
-        self,
-        get_excluded_collections,
-        get_koreader_device,
-        is_collection_column_created,
-        get_managed_collections,
-        build_device_book_index,
-        build_calibre_state,
-        has_collection_column,
-        read_text_file,
-        parse_collection_file,
-        build_koreader_state,
-        build_diff,
-        apply_diff,
-        backup_collection_file,
-        write_text_file,
-        restore_collection_backup,
-        write_managed_collections_file,
-        info_dialog,
-        error_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        backup_collection_file.assert_called_once_with(
-            device,
-        )
-
-        write_text_file.assert_not_called()
-
-        restore_collection_backup.assert_not_called()
-
-        write_managed_collections_file.assert_not_called()
-
-        error_dialog.assert_called_once()
-
-        info_dialog.assert_not_called()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_managed_collections_file",
-        return_value=None,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=False,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_device_book_index",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    def test_stops_when_existing_column_is_not_owned_by_plugin(
-        self,
-        get_koreader_device,
-        get_excluded_collections,
-        build_calibre_state,
-        build_device_book_index,
-        has_collection_column,
-        is_collection_column_created,
-        read_managed_collections_file,
-        error_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        error_dialog.assert_called_once()
-
-        read_managed_collections_file.assert_called_once()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.info_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.mark_collection_column_created",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_managed_collections_file",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": True,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=False,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_managed_collections",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": True,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_device_book_index",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.parse_collection_file",
-        return_value=(
-            [],
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_text_file",
-        return_value="IGNORED",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    def test_recognizes_legacy_column_from_managed_collections_file(
-        self,
-        get_koreader_device,
-        read_text_file,
-        parse_collection_file,
-        get_excluded_collections,
-        build_calibre_state,
-        build_device_book_index,
-        get_managed_collections,
-        has_collection_column,
-        is_collection_column_created,
-        read_managed_collections_file,
-        mark_collection_column_created,
-        error_dialog,
-        info_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        mark_collection_column_created.assert_called_once()
-
-        error_dialog.assert_not_called()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=False,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    def test_stops_when_plugin_column_is_missing(
-        self,
-        get_koreader_device,
-        get_excluded_collections,
-        build_calibre_state,
-        has_collection_column,
-        is_collection_column_created,
-        error_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        error_dialog.assert_called_once()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.info_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.mark_collection_column_created",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.create_collection_column",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_managed_collections",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": False,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_koreader_state",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.parse_collection_file",
-        return_value=(
-            ["ORIGINAL COLLECTION CONTENT"],
-            {
-                "Test Collection": {
-                    "files": {},
-                    "settings_order": 1,
-                    "start": 0,
-                    "end": 0,
-                },
-            },
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_text_file",
-        return_value="ORIGINAL COLLECTION CONTENT",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=False,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=False,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_device_book_index",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    def test_first_installation_phase_one_creates_column_and_stops(
-        self,
-        get_koreader_device,
-        get_excluded_collections,
-        build_device_book_index,
-        build_calibre_state,
-        is_collection_column_created,
-        has_collection_column,
-        read_text_file,
-        parse_collection_file,
-        build_koreader_state,
-        get_managed_collections,
-        create_collection_column,
-        mark_collection_column_created,
-        error_dialog,
-        info_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        create_collection_column.assert_called_once_with(
-            db,
-            "KOReader Collections",
-        )
-
-        mark_collection_column_created.assert_called_once()
-
-        get_managed_collections.assert_called_once_with(
-            device,
-            "../../koreader/settings/calibre-collections.json",
-            {"Test Collection"},
-            set(),
-        )
-
-        error_dialog.assert_not_called()
-
-        info_dialog.assert_called_once()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.info_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_managed_collections_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.initialize_collection_values",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_managed_collections",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": False,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_koreader_state",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.parse_collection_file",
-        return_value=(
-            ["ORIGINAL COLLECTION CONTENT"],
-            {
-                "Test Collection": {
-                    "files": {
-                        "/mnt/us/koreader/books/book.epub": {
-                            "index": 1,
-                            "order": 1,
-                        },
-                    },
-                    "settings_order": 1,
-                    "start": 0,
-                    "end": 0,
-                },
-            },
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_text_file",
-        return_value="ORIGINAL COLLECTION CONTENT",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {},
-            {
-                42: {
-                    "id": 42,
-                    "uuid": "book-uuid",
-                    "collections": set(),
-                },
-            },
-        ),
-    )
-    @patch(
         "calibre_plugins.koreader_collections.action.build_device_book_index",
         return_value={
-            "book-uuid": {
-                "lpath": "/mnt/us/koreader/books/book.epub",
-                "book": None,
+            "uuid-1": {
+                "lpath": "El Hobbit.epub",
+                "book": object(),
+            },
+            "uuid-2": {
+                "lpath": "Historia.epub",
+                "book": object(),
             },
         },
     )
     @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    @patch(
         "calibre_plugins.koreader_collections.action.get_koreader_device",
     )
-    def test_first_installation_phase_two_initializes_column(
-        self,
-        get_koreader_device,
-        get_excluded_collections,
-        build_device_book_index,
-        build_calibre_state,
-        is_collection_column_created,
-        has_collection_column,
-        read_text_file,
-        parse_collection_file,
-        build_koreader_state,
-        get_managed_collections,
-        initialize_collection_values,
-        write_managed_collections_file,
-        error_dialog,
-        info_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        initialize_collection_values.assert_called_once_with(
-            db,
-            {
-                "Test Collection": {
-                    "files": {
-                        "/mnt/us/koreader/books/book.epub": {
-                            "index": 1,
-                            "order": 1,
-                        },
-                    },
-                    "settings_order": 1,
-                    "start": 0,
-                    "end": 0,
-                },
-            },
-            {
-                42: {
-                    "id": 42,
-                    "uuid": "book-uuid",
-                    "collections": set(),
-                },
-            },
-            {
-                "book-uuid": {
-                    "lpath": "/mnt/us/koreader/books/book.epub",
-                    "book": None,
-                },
-            },
-            set(),
-        )
-
-        write_managed_collections_file.assert_called_once_with(
-            device,
-            "../../koreader/settings/calibre-collections.json",
-            {"Test Collection"},
-            True,
-        )
-
-        error_dialog.assert_not_called()
-
-        info_dialog.assert_called_once()
-
-    @patch(
-        "calibre_plugins.koreader_collections.action.info_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.error_dialog",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.write_managed_collections_file",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.initialize_collection_values",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_managed_collections",
-        return_value={
-            "collections": {"Test Collection"},
-            "calibre_initialized": False,
-        },
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_koreader_state",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.parse_collection_file",
-        return_value=(
-            ["ORIGINAL COLLECTION CONTENT"],
-            {
-                "Test Collection": {
-                    "files": {
-                        "/mnt/us/koreader/books/book.epub": {
-                            "index": 1,
-                            "order": 1,
-                        },
-                    },
-                    "settings_order": 1,
-                    "start": 0,
-                    "end": 0,
-                },
-            },
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.read_text_file",
-        return_value="ORIGINAL COLLECTION CONTENT",
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.has_collection_column",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.is_collection_column_created",
-        return_value=True,
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=(
-            {},
-            {},
-        ),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.build_device_book_index",
-        return_value={},
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_excluded_collections",
-        return_value=set(),
-    )
-    @patch(
-        "calibre_plugins.koreader_collections.action.get_koreader_device",
-    )
-    def test_phase_two_does_not_mark_empty_initialization_as_complete(
-        self,
-        get_koreader_device,
-        get_excluded_collections,
-        build_device_book_index,
-        build_calibre_state,
-        is_collection_column_created,
-        has_collection_column,
-        read_text_file,
-        parse_collection_file,
-        build_koreader_state,
-        get_managed_collections,
-        initialize_collection_values,
-        write_managed_collections_file,
-        error_dialog,
-        info_dialog,
-    ):
-        device = types.SimpleNamespace()
-        db = types.SimpleNamespace()
-        gui = types.SimpleNamespace(
-            device_manager=types.SimpleNamespace(
-                connected_device=device,
-            ),
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
-        )
-
-        get_koreader_device.return_value = device
-
-        plugin = KOReaderCollections.__new__(
-            KOReaderCollections,
-        )
-        plugin.gui = gui
-
-        plugin.sync_collections()
-
-        initialize_collection_values.assert_called_once()
-
-        write_managed_collections_file.assert_not_called()
-
-        error_dialog.assert_not_called()
-
-        info_dialog.assert_called_once()
-
     @patch(
         "calibre_plugins.koreader_collections.action.CollectionGridDialog",
     )
@@ -1266,6 +242,8 @@ class TestSyncCollections(unittest.TestCase):
         self,
         build_calibre_state,
         collection_grid_dialog,
+        get_koreader_device,
+        build_device_book_index,
     ):
         class Metadata:
             title = "El Hobbit"
@@ -1279,12 +257,18 @@ class TestSyncCollections(unittest.TestCase):
             current_db=types.SimpleNamespace(
                 new_api=db,
             ),
+            device_manager=types.SimpleNamespace(
+                connected_device=object(),
+            ),
         )
 
         plugin = KOReaderCollections.__new__(
             KOReaderCollections,
         )
         plugin.gui = gui
+
+        plugin._apply_grid_values = unittest.mock.Mock()
+        plugin._send_grid_update = unittest.mock.Mock()
 
         dialog = types.SimpleNamespace(
             exec=unittest.mock.Mock(),
@@ -1300,7 +284,9 @@ class TestSyncCollections(unittest.TestCase):
 
         collection_grid_dialog.assert_called_once()
 
-        books, collections, callback = collection_grid_dialog.call_args.args
+        books, collections, excluded_collections, callback = (
+            collection_grid_dialog.call_args.args
+        )
 
         self.assertEqual(
             collections,
@@ -1308,6 +294,11 @@ class TestSyncCollections(unittest.TestCase):
                 "Fantasía",
                 "Historia",
             },
+        )
+
+        self.assertEqual(
+            excluded_collections,
+            set(),
         )
 
         self.assertEqual(
@@ -1330,15 +321,20 @@ class TestSyncCollections(unittest.TestCase):
             frozenset({"Fantasía"}),
         )
 
-        self.assertEqual(
-            callback.__self__,
-            plugin,
+        callback(
+            {1: frozenset({"Fantasía"})},
+            {1: {"Fantasía"}},
+            {"Fantasía"},
+            set(),
         )
 
-        self.assertEqual(
-            callback.__func__,
-            plugin._apply_grid_values.__func__,
+        plugin._apply_grid_values.assert_called_once_with(
+            {1: {"Fantasía"}},
+            {"Fantasía"},
+            set(),
         )
+
+        plugin._send_grid_update.assert_not_called()
 
         dialog.exec.assert_called_once_with()
 
@@ -1346,6 +342,22 @@ class TestSyncCollections(unittest.TestCase):
         calls = []
 
         class Database:
+            def __init__(self):
+                self.preferences = {}
+
+            def pref(
+                self,
+                key,
+            ):
+                return self.preferences.get(key)
+
+            def set_pref(
+                self,
+                key,
+                value,
+            ):
+                self.preferences[key] = value
+
             def set_field(
                 self,
                 field,
@@ -1373,7 +385,15 @@ class TestSyncCollections(unittest.TestCase):
         )
         plugin.gui = gui
 
-        values = {
+        current_memberships = {
+            1: {"Fantasía", "Historia"},
+            2: {"Terror"},
+        }
+
+        new_collections = set()
+        removed_collections = set()
+
+        expected_values = {
             1: (
                 "Fantasía",
                 "Historia",
@@ -1382,7 +402,9 @@ class TestSyncCollections(unittest.TestCase):
         }
 
         plugin._apply_grid_values(
-            values,
+            current_memberships,
+            new_collections,
+            removed_collections,
         )
 
         self.assertEqual(
@@ -1390,10 +412,246 @@ class TestSyncCollections(unittest.TestCase):
             [
                 (
                     "#koreader_collections",
-                    values,
+                    expected_values,
                     False,
                 ),
             ],
+        )
+
+        self.assertEqual(
+            db.preferences,
+            {
+                "koreader_collections_empty": [],
+            },
+        )
+
+    def test_apply_grid_values_persists_new_empty_collection(self):
+        calls = []
+
+        class Database:
+            def __init__(self):
+                self.preferences = {}
+
+            def pref(
+                self,
+                key,
+            ):
+                return self.preferences.get(key)
+
+            def set_pref(
+                self,
+                key,
+                value,
+            ):
+                self.preferences[key] = value
+
+            def set_field(
+                self,
+                field,
+                values,
+                allow_case_change=False,
+            ):
+                calls.append(
+                    (
+                        field,
+                        values,
+                        allow_case_change,
+                    )
+                )
+
+        db = Database()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        plugin._apply_grid_values(
+            current_memberships={},
+            new_collections={"Nueva"},
+            removed_collections=set(),
+        )
+
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "#koreader_collections",
+                    {},
+                    False,
+                ),
+            ],
+        )
+
+        self.assertEqual(
+            db.preferences,
+            {
+                "koreader_collections_empty": ["Nueva"],
+            },
+        )
+
+    def test_apply_grid_values_removes_empty_collection(self):
+        calls = []
+
+        class Database:
+            def __init__(self):
+                self.preferences = {
+                    "koreader_collections_empty": [
+                        "Historia",
+                        "Terror",
+                    ],
+                }
+
+            def pref(
+                self,
+                key,
+            ):
+                return self.preferences.get(key)
+
+            def set_pref(
+                self,
+                key,
+                value,
+            ):
+                self.preferences[key] = value
+
+            def set_field(
+                self,
+                field,
+                values,
+                allow_case_change=False,
+            ):
+                calls.append(
+                    (
+                        field,
+                        values,
+                        allow_case_change,
+                    )
+                )
+
+        db = Database()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        plugin._apply_grid_values(
+            current_memberships={},
+            new_collections=set(),
+            removed_collections={"Historia"},
+        )
+
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "#koreader_collections",
+                    {},
+                    False,
+                ),
+            ],
+        )
+
+        self.assertEqual(
+            db.preferences,
+            {
+                "koreader_collections_empty": ["Terror"],
+            },
+        )
+
+    def test_apply_grid_values_removes_collection_from_empty_state_when_it_gets_books(
+        self,
+    ):
+        calls = []
+
+        class Database:
+            def __init__(self):
+                self.preferences = {
+                    "koreader_collections_empty": [
+                        "Historia",
+                        "Terror",
+                    ],
+                }
+
+            def pref(
+                self,
+                key,
+            ):
+                return self.preferences.get(key)
+
+            def set_pref(
+                self,
+                key,
+                value,
+            ):
+                self.preferences[key] = value
+
+            def set_field(
+                self,
+                field,
+                values,
+                allow_case_change=False,
+            ):
+                calls.append(
+                    (
+                        field,
+                        values,
+                        allow_case_change,
+                    )
+                )
+
+        db = Database()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        plugin._apply_grid_values(
+            current_memberships={
+                1: {"Historia"},
+            },
+            new_collections=set(),
+            removed_collections=set(),
+        )
+
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "#koreader_collections",
+                    {
+                        1: ("Historia",),
+                    },
+                    False,
+                ),
+            ],
+        )
+
+        self.assertEqual(
+            db.preferences,
+            {
+                "koreader_collections_empty": ["Terror"],
+            },
         )
 
     @patch(
@@ -1473,6 +731,8 @@ class TestSyncCollections(unittest.TestCase):
             menu=lambda: None,
             setVisible=unittest.mock.Mock(),
         )
+
+        plugin._refresh_koreader_collections = unittest.mock.Mock()
 
         plugin.genesis()
 
@@ -1565,6 +825,8 @@ class TestSyncCollections(unittest.TestCase):
             False,
         )
 
+        plugin._refresh_koreader_collections = unittest.mock.Mock()
+
         plugin.qaction.setVisible.reset_mock()
 
         gui.device_manager.is_device_connected = True
@@ -1619,6 +881,8 @@ class TestSyncCollections(unittest.TestCase):
             setVisible=unittest.mock.Mock(),
         )
 
+        plugin._refresh_koreader_collections = unittest.mock.Mock()
+
         plugin.genesis()
 
         plugin.qaction.setVisible.assert_called_once_with(
@@ -1636,6 +900,2624 @@ class TestSyncCollections(unittest.TestCase):
 
         plugin.qaction.setVisible.assert_called_once_with(
             False,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.set_empty_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_empty_collections",
+        return_value=set(),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_collections_from_koreader",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_refreshes_collection_column(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_calibre_collections_from_koreader,
+        get_empty_collections,
+        set_empty_collections,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin._koreader_base = None
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setVisible=unittest.mock.Mock(),
+        )
+
+        get_koreader_device.return_value = device
+
+        build_device_book_index.return_value = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-1.epub",
+                "book": None,
+            },
+        }
+
+        build_calibre_state.return_value = (
+            {
+                "Fantas�a": {1},
+            },
+            {
+                1: {
+                    "id": 1,
+                    "uuid": "uuid-1",
+                    "collections": {"Fantas�a"},
+                },
+            },
+        )
+
+        koreader_collections = {
+            "Fantas�a": {
+                "/mnt/us/koreader/books/book-1.epub",
+            },
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        build_calibre_collections_from_koreader.return_value = {
+            "Fantasía": {1},
+        }
+
+        plugin._device_connection_changed(True)
+
+        plugin._get_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        build_calibre_collections_from_koreader.assert_called_once_with(
+            koreader_collections,
+            build_calibre_state.return_value[1],
+            db,
+        )
+
+        db.set_field.assert_called_once_with(
+            "#koreader_collections",
+            {
+                1: ("Fantasía",),
+            },
+            allow_case_change=False,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.set_empty_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_empty_collections",
+        return_value=set(),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_collections_from_koreader",
+        return_value={},
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=(
+            {},
+            {},
+        ),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+        return_value={},
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_clears_collection_column_when_koreader_is_empty(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_calibre_collections_from_koreader,
+        get_empty_collections,
+        set_empty_collections,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setVisible=unittest.mock.Mock(),
+        )
+
+        get_koreader_device.return_value = device
+
+        koreader_collections = {}
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        plugin._koreader_base = None
+
+        plugin._device_connection_changed(True)
+
+        plugin._get_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        build_calibre_collections_from_koreader.return_value = {}
+
+        build_calibre_collections_from_koreader.assert_called_once_with(
+            koreader_collections,
+            {},
+            db,
+        )
+
+        db.set_field.assert_called_once_with(
+            "#koreader_collections",
+            {},
+            allow_case_change=False,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.error_dialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_sync_update",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=False,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_sync_collections_rejects_unowned_collection_column(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_sync_update,
+        error_dialog,
+    ):
+        device = types.SimpleNamespace(
+            _call_client=unittest.mock.Mock(),
+        )
+
+        db = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        get_koreader_device.return_value = device
+
+        plugin.sync_collections()
+
+        has_collection_column.assert_called_once_with(
+            db,
+        )
+
+        is_collection_column_owned.assert_called_once_with(
+            db,
+            "KOReader Collections",
+        )
+
+        build_calibre_state.assert_not_called()
+        build_device_book_index.assert_not_called()
+        build_sync_update.assert_not_called()
+        device._call_client.assert_not_called()
+        error_dialog.assert_called_once()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=(
+            {},
+            {},
+        ),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+        return_value={},
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_ignores_koreader_collection_error(
+        self,
+        get_koreader_device,
+        build_device_book_index,
+        build_calibre_state,
+        is_collection_column_owned,
+        has_collection_column,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin._koreader_base = None
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setVisible=unittest.mock.Mock(),
+        )
+
+        get_koreader_device.return_value = device
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            side_effect=RuntimeError("GET_COLLECTIONS failed"),
+        )
+
+        plugin._device_connection_changed(True)
+
+        plugin._get_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        db.set_field.assert_not_called()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_sync_update",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_sync_collections_does_not_send_empty_update(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_sync_update,
+    ):
+        device = types.SimpleNamespace(
+            _call_client=unittest.mock.Mock(),
+        )
+
+        db = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        get_koreader_device.return_value = device
+        build_calibre_state.return_value = (
+            {"Fantas�a": {1}},
+            {
+                1: {
+                    "id": 1,
+                    "uuid": "uuid-1",
+                    "collections": {"Fantas�a"},
+                },
+            },
+        )
+        build_device_book_index.return_value = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-1.epub",
+                "book": None,
+            },
+        }
+
+        koreader_collections = {
+            "Fantas�a": {
+                "/mnt/us/koreader/books/book-1.epub",
+            },
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        build_sync_update.return_value = {}
+
+        with patch(
+            "calibre_plugins.koreader_collections.action.info_dialog",
+        ) as info_dialog:
+            plugin.sync_collections()
+
+        plugin._get_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        build_sync_update.assert_called_once_with(
+            {"Fantas�a": {1}},
+            build_calibre_state.return_value[1],
+            build_device_book_index.return_value,
+            koreader_collections,
+            set(),
+        )
+
+        device._call_client.assert_not_called()
+
+        info_dialog.assert_called_once()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_sync_update",
+        return_value={
+            "add": {
+                "Fantas�a": {
+                    "/mnt/us/koreader/books/book-1.epub",
+                },
+            },
+            "add_collections": {
+                "Fantas�a",
+            },
+        },
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=(
+            {"Fantas�a": {1}},
+            {
+                1: {
+                    "id": 1,
+                    "uuid": "uuid-1",
+                    "collections": {"Fantas�a"},
+                },
+            },
+        ),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+        return_value={
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-1.epub",
+                "book": None,
+            },
+        },
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_sync_collections_adds_new_collection(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_sync_update,
+    ):
+        device = types.SimpleNamespace(
+            _call_client=unittest.mock.Mock(
+                return_value=("OK", {}),
+            ),
+        )
+
+        db = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        get_koreader_device.return_value = device
+
+        koreader_collections = {}
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        with patch(
+            "calibre_plugins.koreader_collections.action.info_dialog",
+        ) as info_dialog:
+            plugin.sync_collections()
+
+        plugin._get_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        build_sync_update.assert_called_once_with(
+            {"Fantas�a": {1}},
+            build_calibre_state.return_value[1],
+            build_device_book_index.return_value,
+            koreader_collections,
+            set(),
+        )
+
+        device._call_client.assert_called_once_with(
+            "UPDATE_COLLECTIONS",
+            {
+                "add": {
+                    "Fantas�a": [
+                        "/mnt/us/koreader/books/book-1.epub",
+                    ],
+                },
+                "add_collections": [
+                    "Fantas�a",
+                ],
+            },
+            wait_for_response=True,
+        )
+
+        info_dialog.assert_called_once()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_sync_update",
+        return_value={
+            "remove_collections": {
+                "Antigua",
+            },
+        },
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=(
+            {},
+            {},
+        ),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+        return_value={},
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_sync_collections_removes_koreader_only_collection(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_sync_update,
+    ):
+        device = types.SimpleNamespace(
+            _call_client=unittest.mock.Mock(
+                return_value=("OK", {}),
+            ),
+        )
+
+        db = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        get_koreader_device.return_value = device
+
+        koreader_collections = {
+            "Antigua": set(),
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        with patch(
+            "calibre_plugins.koreader_collections.action.info_dialog",
+        ) as info_dialog:
+            plugin.sync_collections()
+
+        plugin._get_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        build_sync_update.assert_called_once_with(
+            {},
+            build_calibre_state.return_value[1],
+            build_device_book_index.return_value,
+            koreader_collections,
+            set(),
+        )
+
+        device._call_client.assert_called_once_with(
+            "UPDATE_COLLECTIONS",
+            {
+                "remove_collections": [
+                    "Antigua",
+                ],
+            },
+            wait_for_response=True,
+        )
+
+        info_dialog.assert_called_once()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_sync_update",
+        return_value={
+            "add": {
+                "Fantas�a": {
+                    "/mnt/us/koreader/books/book-2.epub",
+                },
+            },
+            "remove": {
+                "Fantas�a": {
+                    "/mnt/us/koreader/books/book-1.epub",
+                },
+            },
+        },
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=(
+            {"Fantas�a": {2}},
+            {
+                2: {
+                    "id": 2,
+                    "uuid": "uuid-2",
+                    "collections": {"Fantas�a"},
+                },
+            },
+        ),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+        return_value={
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-1.epub",
+                "book": None,
+            },
+            "uuid-2": {
+                "lpath": "/mnt/us/koreader/books/book-2.epub",
+                "book": None,
+            },
+        },
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_sync_collections_updates_memberships(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_sync_update,
+    ):
+        device = types.SimpleNamespace(
+            _call_client=unittest.mock.Mock(
+                return_value=("OK", {}),
+            ),
+        )
+
+        db = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        get_koreader_device.return_value = device
+
+        koreader_collections = {
+            "Fantas�a": {
+                "/mnt/us/koreader/books/book-1.epub",
+            },
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        with patch(
+            "calibre_plugins.koreader_collections.action.info_dialog",
+        ):
+            plugin.sync_collections()
+
+        self.assertEqual(
+            plugin._koreader_base,
+            build_calibre_state.return_value[0],
+        )
+
+        build_sync_update.assert_called_once_with(
+            {"Fantas�a": {2}},
+            build_calibre_state.return_value[1],
+            build_device_book_index.return_value,
+            koreader_collections,
+            set(),
+        )
+
+        device._call_client.assert_called_once_with(
+            "UPDATE_COLLECTIONS",
+            {
+                "add": {
+                    "Fantas�a": [
+                        "/mnt/us/koreader/books/book-2.epub",
+                    ],
+                },
+                "remove": {
+                    "Fantas�a": [
+                        "/mnt/us/koreader/books/book-1.epub",
+                    ],
+                },
+            },
+            wait_for_response=True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_sync_update",
+        return_value={
+            "add_collections": {
+                "Vac�a",
+            },
+        },
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=(
+            {"Vac�a": set()},
+            {},
+        ),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+        return_value={},
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_sync_collections_creates_empty_collection(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_sync_update,
+    ):
+        device = types.SimpleNamespace(
+            _call_client=unittest.mock.Mock(
+                return_value=("OK", {}),
+            ),
+        )
+
+        db = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        get_koreader_device.return_value = device
+
+        koreader_collections = {}
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        with patch(
+            "calibre_plugins.koreader_collections.action.info_dialog",
+        ):
+            plugin.sync_collections()
+
+        build_sync_update.assert_called_once_with(
+            {"Vac�a": set()},
+            build_calibre_state.return_value[1],
+            build_device_book_index.return_value,
+            koreader_collections,
+            set(),
+        )
+
+        device._call_client.assert_called_once_with(
+            "UPDATE_COLLECTIONS",
+            {
+                "add_collections": [
+                    "Vac�a",
+                ],
+            },
+            wait_for_response=True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.error_dialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_sync_update",
+        return_value={
+            "remove_collections": {
+                "Antigua",
+            },
+        },
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=(
+            {},
+            {},
+        ),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+        return_value={},
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_sync_collections_handles_update_error(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_sync_update,
+        error_dialog,
+    ):
+        device = types.SimpleNamespace(
+            _call_client=unittest.mock.Mock(
+                return_value=("ERROR", {"message": "failure"}),
+            ),
+        )
+
+        db = types.SimpleNamespace()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        get_koreader_device.return_value = device
+
+        koreader_collections = {
+            "Antigua": set(),
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        plugin.sync_collections()
+
+        device._call_client.assert_called_once_with(
+            "UPDATE_COLLECTIONS",
+            {
+                "remove_collections": [
+                    "Antigua",
+                ],
+            },
+            wait_for_response=True,
+        )
+
+        error_dialog.assert_called_once()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.set_empty_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_empty_collections",
+        return_value=set(),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_collections_from_koreader",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_establishes_koreader_base(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_calibre_collections_from_koreader,
+        get_empty_collections,
+        set_empty_collections,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin._koreader_base = None
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setVisible=unittest.mock.Mock(),
+        )
+
+        get_koreader_device.return_value = device
+
+        calibre_collections = {
+            "Fantasía": {1},
+        }
+        calibre_books = {
+            1: {
+                "id": 1,
+                "uuid": "uuid-1",
+                "collections": {"Fantasía"},
+            },
+        }
+
+        build_calibre_state.return_value = (
+            calibre_collections,
+            calibre_books,
+        )
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-1.epub",
+                "book": None,
+            },
+        }
+        build_device_book_index.return_value = device_books
+
+        koreader_collections = {
+            "Fantasía": {
+                "/mnt/us/koreader/books/book-1.epub",
+            },
+            "Historia": set(),
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        new_base = {
+            "Fantasía": {1},
+            "Historia": set(),
+        }
+        build_calibre_collections_from_koreader.return_value = new_base
+
+        plugin._device_connection_changed(True)
+
+        plugin._get_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        build_calibre_collections_from_koreader.assert_called_once_with(
+            koreader_collections,
+            calibre_books,
+            db,
+        )
+
+        db.set_field.assert_called_once_with(
+            "#koreader_collections",
+            {
+                1: ("Fantasía",),
+            },
+            allow_case_change=False,
+        )
+
+        self.assertEqual(
+            plugin._koreader_base,
+            new_base,
+        )
+
+        set_empty_collections.assert_called_once_with(
+            db,
+            {"Historia"},
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.set_empty_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_empty_collections",
+        return_value=set(),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_collections_from_koreader",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_rebases_pending_calibre_changes(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_calibre_collections_from_koreader,
+        get_empty_collections,
+        set_empty_collections,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setVisible=unittest.mock.Mock(),
+        )
+
+        get_koreader_device.return_value = device
+
+        # Previous KOReader base:
+        #
+        # Fantasía: book 1
+        # Historia: book 2
+        #
+        plugin._koreader_base = {
+            "Fantasía": {1},
+            "Historia": {2},
+        }
+
+        # Since that base was established, the user changed Calibre:
+        #
+        # - added book 3 to Fantasía
+        # - removed book 2 from Historia
+        # - created a completely new collection "Nueva"
+        calibre_collections = {
+            "Fantasía": {1, 3},
+            "Historia": set(),
+            "Nueva": {4},
+        }
+
+        calibre_books = {
+            1: {
+                "id": 1,
+                "uuid": "uuid-1",
+                "collections": {"Fantasía"},
+            },
+            2: {
+                "id": 2,
+                "uuid": "uuid-2",
+                "collections": set(),
+            },
+            3: {
+                "id": 3,
+                "uuid": "uuid-3",
+                "collections": {"Fantasía"},
+            },
+            4: {
+                "id": 4,
+                "uuid": "uuid-4",
+                "collections": {"Nueva"},
+            },
+        }
+
+        build_calibre_state.return_value = (
+            calibre_collections,
+            calibre_books,
+        )
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-1.epub",
+                "book": None,
+            },
+            "uuid-2": {
+                "lpath": "/mnt/us/koreader/books/book-2.epub",
+                "book": None,
+            },
+            "uuid-3": {
+                "lpath": "/mnt/us/koreader/books/book-3.epub",
+                "book": None,
+            },
+            "uuid-4": {
+                "lpath": "/mnt/us/koreader/books/book-4.epub",
+                "book": None,
+            },
+        }
+
+        build_device_book_index.return_value = device_books
+
+        # KOReader changed directly since the previous base:
+        #
+        # - added book 5 to Fantasía
+        # - created "Directa"
+        #
+        koreader_collections = {
+            "Fantasía": {
+                "/mnt/us/koreader/books/book-1.epub",
+                "/mnt/us/koreader/books/book-5.epub",
+            },
+            "Directa": set(),
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        new_base = {
+            "Fantasía": {1},
+            "Directa": set(),
+        }
+
+        build_calibre_collections_from_koreader.return_value = new_base
+
+        plugin._device_connection_changed(True)
+
+        # The pending Calibre changes must be reapplied to the new
+        # KOReader base:
+        #
+        # Fantasía:
+        #   new base {1}
+        #   + pending Calibre addition {3}
+        #   = {1, 3}
+        #
+        # Historia:
+        #   removed from Calibre, so it stays absent
+        #
+        # Nueva:
+        #   created in Calibre, so it is preserved
+        #
+        # Directa:
+        #   created directly in KOReader, so it is preserved
+        expected_values = {
+            1: ("Fantasía",),
+            2: (),
+            3: ("Fantasía",),
+            4: ("Nueva",),
+        }
+
+        db.set_field.assert_called_once_with(
+            "#koreader_collections",
+            expected_values,
+            allow_case_change=False,
+        )
+
+        self.assertEqual(
+            plugin._koreader_base,
+            new_base,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.set_empty_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_empty_collections",
+        return_value=set(),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_collections_from_koreader",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_rebases_membership_changes_on_new_koreader_state(
+        self,
+        get_koreader_device,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_calibre_collections_from_koreader,
+        get_empty_collections,
+        set_empty_collections,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setVisible=unittest.mock.Mock(),
+        )
+
+        get_koreader_device.return_value = device
+
+        # Previous KOReader base:
+        #
+        # Fantasía = {1, 2}
+        #
+        plugin._koreader_base = {
+            "Fantasía": {1, 2},
+        }
+
+        # Pending changes made in Calibre:
+        #
+        # + book 3
+        # - book 2
+        #
+        calibre_collections = {
+            "Fantasía": {1, 3},
+        }
+
+        calibre_books = {
+            1: {
+                "id": 1,
+                "uuid": "uuid-1",
+                "collections": {"Fantasía"},
+            },
+            2: {
+                "id": 2,
+                "uuid": "uuid-2",
+                "collections": set(),
+            },
+            3: {
+                "id": 3,
+                "uuid": "uuid-3",
+                "collections": {"Fantasía"},
+            },
+            4: {
+                "id": 4,
+                "uuid": "uuid-4",
+                "collections": set(),
+            },
+        }
+
+        build_calibre_state.return_value = (
+            calibre_collections,
+            calibre_books,
+        )
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/book-1.epub",
+                "book": None,
+            },
+            "uuid-2": {
+                "lpath": "/mnt/us/koreader/books/book-2.epub",
+                "book": None,
+            },
+            "uuid-3": {
+                "lpath": "/mnt/us/koreader/books/book-3.epub",
+                "book": None,
+            },
+            "uuid-4": {
+                "lpath": "/mnt/us/koreader/books/book-4.epub",
+                "book": None,
+            },
+        }
+
+        build_device_book_index.return_value = device_books
+
+        # KOReader changed directly since the previous base:
+        #
+        # - removed book 1
+        # + added book 4
+        #
+        koreader_collections = {
+            "Fantasía": {
+                "/mnt/us/koreader/books/book-2.epub",
+                "/mnt/us/koreader/books/book-4.epub",
+            },
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        new_base = {
+            "Fantasía": {2, 4},
+        }
+
+        build_calibre_collections_from_koreader.return_value = new_base
+
+        plugin._device_connection_changed(True)
+
+        # Pending Calibre changes are calculated against the OLD base:
+        #
+        # old base: {1, 2}
+        # desired:  {1, 3}
+        #
+        # additions = {3}
+        # removals  = {2}
+        #
+        # They are then applied to the NEW KOReader base:
+        #
+        # new base: {2, 4}
+        # + {3}
+        # - {2}
+        # = {3, 4}
+        #
+        expected_values = {
+            1: (),
+            2: (),
+            3: ("Fantasía",),
+            4: ("Fantasía",),
+        }
+
+        db.set_field.assert_called_once_with(
+            "#koreader_collections",
+            expected_values,
+            allow_case_change=False,
+        )
+
+        self.assertEqual(
+            plugin._koreader_base,
+            new_base,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.set_empty_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_empty_collections",
+        return_value=set(),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_collections_from_koreader",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_excluded_collections",
+        return_value={"Protegida"},
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_device_connection_preserves_excluded_collections_during_rebase(
+        self,
+        get_koreader_device,
+        get_excluded_collections,
+        has_collection_column,
+        is_collection_column_owned,
+        build_device_book_index,
+        build_calibre_state,
+        build_calibre_collections_from_koreader,
+        get_empty_collections,
+        set_empty_collections,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=device,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+        plugin.qaction = types.SimpleNamespace(
+            setVisible=unittest.mock.Mock(),
+        )
+
+        get_koreader_device.return_value = device
+
+        # Previous KOReader base.
+        plugin._koreader_base = {
+            "Fantasía": {1, 2},
+            "Protegida": {10, 11},
+        }
+
+        # Calibre contains pending changes to Fantasía, but the excluded
+        # collection Protegida must remain exactly as represented in Calibre.
+        calibre_collections = {
+            "Fantasía": {1, 3},
+            "Protegida": {20, 21},
+        }
+
+        calibre_books = {
+            1: {
+                "id": 1,
+                "uuid": "uuid-1",
+                "collections": {"Fantasía"},
+            },
+            2: {
+                "id": 2,
+                "uuid": "uuid-2",
+                "collections": set(),
+            },
+            3: {
+                "id": 3,
+                "uuid": "uuid-3",
+                "collections": {"Fantasía"},
+            },
+            10: {
+                "id": 10,
+                "uuid": "uuid-10",
+                "collections": set(),
+            },
+            11: {
+                "id": 11,
+                "uuid": "uuid-11",
+                "collections": set(),
+            },
+            20: {
+                "id": 20,
+                "uuid": "uuid-20",
+                "collections": {"Protegida"},
+            },
+            21: {
+                "id": 21,
+                "uuid": "uuid-21",
+                "collections": {"Protegida"},
+            },
+        }
+
+        build_calibre_state.return_value = (
+            calibre_collections,
+            calibre_books,
+        )
+
+        device_books = {
+            uuid: {
+                "lpath": f"/mnt/us/koreader/books/{uuid}.epub",
+                "book": None,
+            }
+            for uuid in (
+                "uuid-1",
+                "uuid-2",
+                "uuid-3",
+                "uuid-10",
+                "uuid-11",
+                "uuid-20",
+                "uuid-21",
+            )
+        }
+
+        build_device_book_index.return_value = device_books
+
+        # KOReader changed both collections directly.
+        koreader_collections = {
+            "Fantasía": {
+                "/mnt/us/koreader/books/uuid-2.epub",
+                "/mnt/us/koreader/books/uuid-3.epub",
+            },
+            "Protegida": {
+                "/mnt/us/koreader/books/uuid-10.epub",
+            },
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        new_base = {
+            "Fantasía": {2, 3},
+            "Protegida": {10},
+        }
+
+        build_calibre_collections_from_koreader.return_value = new_base
+
+        plugin._device_connection_changed(True)
+
+        # Fantasía is managed:
+        #
+        # old base: {1, 2}
+        # desired:  {1, 3}
+        #
+        # pending additions = {3}
+        # pending removals  = {2}
+        #
+        # new base: {2, 3}
+        # result:    {3}
+        #
+        # Protegida is excluded and must remain exactly as it was in Calibre:
+        # {20, 21}, despite KOReader returning {10}.
+        expected_values = {
+            1: (),
+            2: (),
+            3: ("Fantasía",),
+            10: (),
+            11: (),
+            20: ("Protegida",),
+            21: ("Protegida",),
+        }
+
+        db.set_field.assert_called_once_with(
+            "#koreader_collections",
+            expected_values,
+            allow_case_change=False,
+        )
+
+        self.assertEqual(
+            plugin._koreader_base,
+            new_base,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.set_empty_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_empty_collections",
+        return_value=set(),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_collections_from_koreader",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    def test_device_connection_removes_excluded_collection_absent_from_calibre(
+        self,
+        build_calibre_state,
+        build_device_book_index,
+        build_calibre_collections_from_koreader,
+        get_empty_collections,
+        set_empty_collections,
+    ):
+        device = types.SimpleNamespace()
+
+        db = types.SimpleNamespace(
+            set_field=unittest.mock.Mock(),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+        )
+
+        plugin._koreader_base = {
+            "Fantasía": {1},
+            "Protegida": {2},
+        }
+
+        calibre_collections = {
+            "Fantasía": {1},
+        }
+
+        calibre_books = {
+            1: {
+                "id": 1,
+                "uuid": "uuid-1",
+                "collections": {"Fantasía"},
+            },
+            2: {
+                "id": 2,
+                "uuid": "uuid-2",
+                "collections": set(),
+            },
+        }
+
+        build_calibre_state.return_value = (
+            calibre_collections,
+            calibre_books,
+        )
+
+        device_books = {
+            "uuid-1": {
+                "lpath": "/mnt/us/koreader/books/uuid-1.epub",
+                "book": None,
+            },
+            "uuid-2": {
+                "lpath": "/mnt/us/koreader/books/uuid-2.epub",
+                "book": None,
+            },
+        }
+
+        build_device_book_index.return_value = device_books
+
+        koreader_collections = {
+            "Fantasía": {
+                "/mnt/us/koreader/books/uuid-1.epub",
+            },
+            "Protegida": {
+                "/mnt/us/koreader/books/uuid-2.epub",
+            },
+        }
+
+        plugin._get_koreader_collections = unittest.mock.Mock(
+            return_value=koreader_collections,
+        )
+
+        build_calibre_collections_from_koreader.return_value = {
+            "Fantasía": {1},
+            "Protegida": {2},
+        }
+
+        get_empty_collections.return_value = set()
+
+        excluded_collections = {"Protegida"}
+
+        with patch(
+            "calibre_plugins.koreader_collections.action.get_excluded_collections",
+            return_value=excluded_collections,
+        ):
+            plugin._refresh_koreader_collections(device)
+
+        db.set_field.assert_called_once_with(
+            "#koreader_collections",
+            {
+                1: ("Fantasía",),
+                2: (),
+            },
+            allow_case_change=False,
+        )
+
+        self.assertEqual(
+            plugin._koreader_base,
+            {
+                "Fantasía": {1},
+                "Protegida": {2},
+            },
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_collection_column_name",
+        return_value="KOReader Collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.create_collection_column",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=False,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.info_dialog",
+    )
+    def test_ensure_collection_column_creates_missing_column(
+        self,
+        info_dialog,
+        has_collection_column,
+        create_collection_column,
+        get_collection_column_name,
+    ):
+        class Button:
+            def __init__(self):
+                self.clicked = types.SimpleNamespace(
+                    connect=unittest.mock.Mock(),
+                    disconnect=unittest.mock.Mock(),
+                )
+                self.setIcon = unittest.mock.Mock()
+
+        class Dialog:
+            def __init__(self):
+                self.bb = types.SimpleNamespace(
+                    addButton=unittest.mock.Mock(
+                        return_value=Button(),
+                    ),
+                )
+                self.do_restart = None
+                self.set_details = unittest.mock.Mock()
+                self.exec = unittest.mock.Mock()
+
+        dialog = Dialog()
+        info_dialog.return_value = dialog
+
+        gui = types.SimpleNamespace(
+            quit=unittest.mock.Mock(),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        db = object()
+
+        result = plugin._ensure_collection_column(
+            db,
+        )
+
+        self.assertFalse(
+            result,
+        )
+
+        get_collection_column_name.assert_called_once_with()
+
+        has_collection_column.assert_called_once_with(
+            db,
+        )
+
+        create_collection_column.assert_called_once_with(
+            db,
+            "KOReader Collections",
+        )
+
+        info_dialog.assert_called_once_with(
+            gui,
+            "Restart needed",
+            (
+                "The KOReader Collections custom column has been "
+                "created.<br><br>"
+                "Please restart Calibre before using KOReader Collections."
+            ),
+            show_copy_button=False,
+        )
+
+        gui.quit.assert_not_called()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_collection_column_name",
+        return_value="KOReader Collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    def test_ensure_collection_column_accepts_owned_column(
+        self,
+        has_collection_column,
+        is_collection_column_owned,
+        get_collection_column_name,
+    ):
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        db = object()
+
+        result = plugin._ensure_collection_column(
+            db,
+        )
+
+        self.assertTrue(
+            result,
+        )
+
+        get_collection_column_name.assert_called_once_with()
+
+        has_collection_column.assert_called_once_with(
+            db,
+        )
+
+        is_collection_column_owned.assert_called_once_with(
+            db,
+            "KOReader Collections",
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_collection_column_name",
+        return_value="KOReader Collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.is_collection_column_owned",
+        return_value=False,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.has_collection_column",
+        return_value=True,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.error_dialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.create_collection_column",
+    )
+    def test_ensure_collection_column_rejects_unowned_column(
+        self,
+        create_collection_column,
+        error_dialog,
+        has_collection_column,
+        is_collection_column_owned,
+        get_collection_column_name,
+    ):
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        gui = types.SimpleNamespace()
+        plugin.gui = gui
+
+        db = object()
+
+        result = plugin._ensure_collection_column(
+            db,
+        )
+
+        self.assertFalse(
+            result,
+        )
+
+        get_collection_column_name.assert_called_once_with()
+
+        has_collection_column.assert_called_once_with(
+            db,
+        )
+
+        is_collection_column_owned.assert_called_once_with(
+            db,
+            "KOReader Collections",
+        )
+
+        create_collection_column.assert_not_called()
+
+        error_dialog.assert_called_once_with(
+            gui,
+            "KOReader Collections",
+            (
+                "The KOReader Collections custom column already "
+                "exists, but it was not created by this plugin."
+                "<br><br>"
+                "The plugin cannot use it because doing so could "
+                "overwrite data belonging to another column."
+            ),
+            show=True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+        return_value=None,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.error_dialog",
+    )
+    def test_force_get_collections_without_device(
+        self,
+        error_dialog,
+        get_koreader_device,
+    ):
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        gui = types.SimpleNamespace(
+            device_manager=types.SimpleNamespace(
+                connected_device=None,
+            ),
+        )
+        plugin.gui = gui
+
+        plugin.force_get_collections()
+
+        get_koreader_device.assert_called_once_with(
+            None,
+        )
+
+        error_dialog.assert_called_once_with(
+            gui,
+            "KOReader Collections",
+            "KOReader is not connected.",
+            show=True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.info_dialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.KOReaderCollections._refresh_koreader_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_force_get_collections_success(
+        self,
+        get_koreader_device,
+        refresh_koreader_collections,
+        info_dialog,
+    ):
+        device = object()
+        get_koreader_device.return_value = device
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        gui = types.SimpleNamespace(
+            device_manager=types.SimpleNamespace(
+                connected_device=object(),
+            ),
+        )
+        plugin.gui = gui
+
+        plugin.force_get_collections()
+
+        get_koreader_device.assert_called_once_with(
+            gui.device_manager.connected_device,
+        )
+
+        refresh_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        info_dialog.assert_called_once_with(
+            gui,
+            "KOReader Collections",
+            "KOReader collections retrieved successfully.",
+            show=True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.error_dialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.KOReaderCollections._refresh_koreader_collections",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    def test_force_get_collections_handles_refresh_error(
+        self,
+        get_koreader_device,
+        refresh_koreader_collections,
+        error_dialog,
+    ):
+        device = object()
+        get_koreader_device.return_value = device
+        refresh_koreader_collections.side_effect = RuntimeError(
+            "GET_COLLECTIONS failed",
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        gui = types.SimpleNamespace(
+            device_manager=types.SimpleNamespace(
+                connected_device=object(),
+            ),
+        )
+        plugin.gui = gui
+
+        plugin.force_get_collections()
+
+        get_koreader_device.assert_called_once_with(
+            gui.device_manager.connected_device,
+        )
+
+        refresh_koreader_collections.assert_called_once_with(
+            device,
+        )
+
+        error_dialog.assert_called_once_with(
+            gui,
+            "KOReader Collections",
+            (
+                "Could not retrieve KOReader collections.\n\n"
+                "RuntimeError: GET_COLLECTIONS failed"
+            ),
+            show=True,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.device_signals",
+    )
+    def test_genesis_returns_when_menu_is_missing(
+        self,
+        device_signals,
+    ):
+        action_module = sys.modules["calibre_plugins.koreader_collections.action"]
+
+        action_module.get_icons = unittest.mock.Mock(
+            return_value=None,
+        )
+
+        qaction = types.SimpleNamespace(
+            setIcon=unittest.mock.Mock(),
+            triggered=types.SimpleNamespace(
+                connect=unittest.mock.Mock(),
+            ),
+            menu=unittest.mock.Mock(
+                return_value=None,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        plugin.qaction = qaction
+        plugin.gui = types.SimpleNamespace(
+            device_connected=False,
+        )
+
+        plugin._device_connection_changed = unittest.mock.Mock()
+        plugin.create_menu_action = unittest.mock.Mock()
+
+        plugin.genesis()
+
+        action_module.get_icons.assert_called_once_with(
+            "images/icon.png",
+            "KOReader Collections",
+        )
+
+        qaction.setIcon.assert_called_once_with(
+            None,
+        )
+
+        qaction.triggered.connect.assert_called_once_with(
+            plugin.sync_collections,
+        )
+
+        device_signals.device_connection_changed.connect.assert_called_once_with(
+            plugin._device_connection_changed,
+        )
+
+        plugin._device_connection_changed.assert_called_once_with(
+            False,
+        )
+
+        qaction.menu.assert_called_once_with()
+
+        plugin.create_menu_action.assert_not_called()
+
+        del action_module.get_icons
+
+    def test_genesis_creates_menu_actions_when_menu_exists(self):
+        action_module = sys.modules["calibre_plugins.koreader_collections.action"]
+
+        action_module.get_icons = unittest.mock.Mock(
+            return_value=None,
+        )
+
+        menu = types.SimpleNamespace()
+
+        qaction = types.SimpleNamespace(
+            setIcon=unittest.mock.Mock(),
+            triggered=types.SimpleNamespace(
+                connect=unittest.mock.Mock(),
+            ),
+            menu=unittest.mock.Mock(
+                return_value=menu,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        plugin.qaction = qaction
+        plugin.gui = types.SimpleNamespace(
+            device_connected=False,
+        )
+
+        plugin._device_connection_changed = unittest.mock.Mock()
+        plugin.create_menu_action = unittest.mock.Mock()
+
+        plugin.genesis()
+
+        action_module.get_icons.assert_called_once_with(
+            "images/icon.png",
+            "KOReader Collections",
+        )
+
+        qaction.setIcon.assert_called_once_with(
+            None,
+        )
+
+        qaction.triggered.connect.assert_called_once_with(
+            plugin.sync_collections,
+        )
+
+        plugin._device_connection_changed.assert_called_once_with(
+            False,
+        )
+
+        qaction.menu.assert_called_once_with()
+
+        self.assertEqual(
+            plugin.create_menu_action.call_count,
+            2,
+        )
+
+        plugin.create_menu_action.assert_any_call(
+            menu,
+            "open_collection_grid",
+            "Edit collections",
+            triggered=plugin.open_collection_grid,
+        )
+
+        plugin.create_menu_action.assert_any_call(
+            menu,
+            "force_get_collections",
+            "Force GET collections",
+            triggered=plugin.force_get_collections,
+        )
+
+        del action_module.get_icons
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+        return_value=({}, {}),
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+        return_value=None,
+    )
+    def test_open_collection_grid_without_device_raises(
+        self,
+        get_koreader_device,
+        build_calibre_state,
+    ):
+        db = unittest.mock.Mock()
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        plugin.gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=object(),
+            ),
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "KOReader is not connected.",
+        ):
+            plugin.open_collection_grid()
+
+        build_calibre_state.assert_called_once_with(db)
+
+        get_koreader_device.assert_called_once_with(
+            plugin.gui.device_manager.connected_device,
+        )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.CollectionGridDialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_device_book_index",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.build_calibre_state",
+    )
+    def test_open_collection_grid_accepts_scalar_authors(
+        self,
+        build_calibre_state,
+        get_koreader_device,
+        build_device_book_index,
+        collection_grid_dialog,
+    ):
+        db = unittest.mock.Mock()
+        device = object()
+
+        build_calibre_state.return_value = (
+            {"Fiction": {1}},
+            {
+                1: {
+                    "uuid": "book-1",
+                    "collections": {"Fiction"},
+                },
+            },
+        )
+        get_koreader_device.return_value = device
+        build_device_book_index.return_value = {
+            "book-1": {
+                "lpath": "books/book.epub",
+            },
+        }
+
+        metadata = types.SimpleNamespace(
+            title="Test Book",
+            authors="Single Author",
+        )
+        db.get_metadata.return_value = metadata
+
+        dialog = unittest.mock.Mock()
+        collection_grid_dialog.return_value = dialog
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        plugin.gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+            device_manager=types.SimpleNamespace(
+                connected_device=object(),
+            ),
+        )
+
+        plugin._build_grid_memberships = unittest.mock.Mock(
+            return_value={1: {"Fiction"}},
+        )
+
+        plugin.open_collection_grid()
+
+        collection_grid_dialog.assert_called_once()
+
+        books = collection_grid_dialog.call_args.args[0]
+
+        self.assertEqual(len(books), 1)
+        self.assertEqual(books[0].book_id, 1)
+        self.assertEqual(books[0].title, "Test Book")
+        self.assertEqual(books[0].authors, "Single Author")
+
+        dialog.exec.assert_called_once_with()
+
+    def test_get_koreader_collections_returns_sets(self):
+        device = unittest.mock.Mock()
+
+        device._call_client.return_value = (
+            "OK",
+            {
+                "collections": {
+                    "Fiction": [
+                        "book-a.epub",
+                        "book-b.epub",
+                    ],
+                    "Empty": [],
+                },
+            },
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        result = plugin._get_koreader_collections(device)
+
+        device._call_client.assert_called_once_with(
+            "GET_COLLECTIONS",
+            {},
+            wait_for_response=True,
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Fiction": {
+                    "book-a.epub",
+                    "book-b.epub",
+                },
+                "Empty": set(),
+            },
+        )
+
+    def test_get_koreader_collections_rejects_failed_response(self):
+        device = unittest.mock.Mock()
+
+        device._call_client.return_value = (
+            "ERROR",
+            {"message": "something went wrong"},
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "GET_COLLECTIONS failed",
+        ):
+            plugin._get_koreader_collections(device)
+
+    def test_get_koreader_collections_rejects_non_dict_data(self):
+        device = unittest.mock.Mock()
+
+        device._call_client.return_value = (
+            "OK",
+            [],
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        with self.assertRaisesRegex(
+            TypeError,
+            "GET_COLLECTIONS returned invalid data",
+        ):
+            plugin._get_koreader_collections(device)
+
+    def test_get_koreader_collections_rejects_invalid_collections_mapping(
+        self,
+    ):
+        device = unittest.mock.Mock()
+
+        device._call_client.return_value = (
+            "OK",
+            {
+                "collections": [],
+            },
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        with self.assertRaisesRegex(
+            TypeError,
+            "does not contain a valid collections mapping",
+        ):
+            plugin._get_koreader_collections(device)
+
+    def test_get_koreader_collections_rejects_non_string_collection_name(
+        self,
+    ):
+        device = unittest.mock.Mock()
+
+        device._call_client.return_value = (
+            "OK",
+            {
+                "collections": {
+                    123: [],
+                },
+            },
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        with self.assertRaisesRegex(
+            TypeError,
+            "non-string collection name",
+        ):
+            plugin._get_koreader_collections(device)
+
+    def test_get_koreader_collections_rejects_invalid_files(self):
+        device = unittest.mock.Mock()
+
+        device._call_client.return_value = (
+            "OK",
+            {
+                "collections": {
+                    "Fiction": "not-a-list",
+                },
+            },
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        with self.assertRaisesRegex(
+            TypeError,
+            "returned invalid files for collection",
+        ):
+            plugin._get_koreader_collections(device)
+
+    def test_build_grid_memberships_ignores_unknown_book_id(self):
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        result = plugin._build_grid_memberships(
+            {"Fiction": {999}},
+            {},
+            {},
+        )
+
+        self.assertEqual(result, {})
+
+    def test_build_grid_memberships_ignores_book_not_on_device(self):
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        result = plugin._build_grid_memberships(
+            {"Fiction": {1}},
+            {
+                1: {
+                    "uuid": "book-1",
+                    "collections": {"Fiction"},
+                },
+            },
+            {},
+        )
+
+        self.assertEqual(result, {})
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.error_dialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+        return_value=None,
+    )
+    def test_sync_collections_without_device(
+        self,
+        get_koreader_device,
+        error_dialog,
+    ):
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+
+        plugin.gui = types.SimpleNamespace(
+            device_manager=types.SimpleNamespace(
+                connected_device=object(),
+            ),
+        )
+
+        plugin.sync_collections()
+
+        get_koreader_device.assert_called_once_with(
+            plugin.gui.device_manager.connected_device,
+        )
+
+        error_dialog.assert_called_once_with(
+            plugin.gui,
+            "KOReader Collections",
+            "KOReader is not connected.",
+            show=True,
         )
 
 

@@ -1,6 +1,10 @@
-from pathlib import Path
+import os
 
-from .models import CalibreBook, DeviceBook, ParsedCollection
+from .models import CalibreBook
+
+COLLECTION_COLUMN_LABEL = "koreader_collections"
+COLLECTION_COLUMN_PREF = "koreader_collections_column"
+EMPTY_COLLECTIONS_PREF = "koreader_collections_empty"
 
 
 def build_calibre_state(
@@ -13,7 +17,7 @@ def build_calibre_state(
     books: dict[int, CalibreBook] = {}
     collections: dict[str, set[int]] = {}
 
-    has_collection_column = "#koreader_collections" in db.field_metadata
+    has_collection_column_var = "#koreader_collections" in db.field_metadata
 
     for book_id in db.all_book_ids():
         metadata = db.get_metadata(
@@ -28,7 +32,7 @@ def build_calibre_state(
         if not uuid:
             continue
 
-        if has_collection_column:
+        if has_collection_column_var:
             value = db.field_for(
                 "#koreader_collections",
                 book_id,
@@ -61,6 +65,12 @@ def build_calibre_state(
                 set(),
             ).add(book_id)
 
+    for collection_name in get_empty_collections(db):
+        collections.setdefault(
+            collection_name,
+            set(),
+        )
+
     return collections, books
 
 
@@ -70,12 +80,19 @@ def has_collection_column(
     return "#koreader_collections" in db.field_metadata
 
 
+def is_collection_column_owned(
+    db,
+    column_name: str,
+) -> bool:
+    return db.pref(COLLECTION_COLUMN_PREF) == column_name
+
+
 def create_collection_column(
     db,
     column_name: str,
 ) -> None:
     db.create_custom_column(
-        label="koreader_collections",
+        label=COLLECTION_COLUMN_LABEL,
         name=column_name,
         datatype="text",
         is_multiple=True,
@@ -83,135 +100,72 @@ def create_collection_column(
         display={},
     )
 
+    db.set_pref(
+        COLLECTION_COLUMN_PREF,
+        column_name,
+    )
 
-def initialize_collection_values(
-    db,
-    collections: dict[str, ParsedCollection],
+
+def build_calibre_collections_from_koreader(
+    koreader_collections: dict[str, set[str]],
     calibre_books: dict[int, CalibreBook],
-    device_books: dict[str, DeviceBook],
-    excluded_collections: set[str],
-) -> dict[int, set[str]]:
+    db,
+) -> dict[str, set[int]]:
     """
-    Populate #koreader_collections from the existing KOReader state.
+    Convert the KOReader collection state into Calibre collection state.
 
-    Only books that can be resolved from collection.lua to a Calibre UUID
-    are initialized.
+    Collection names are preserved even when they have no resolvable books.
+    Only memberships that can be resolved to a Calibre book are included.
+
+    Excluded collections are preserved as collection names but their
+    memberships are not managed by this plugin.
     """
 
-    print(
-        "KOCO PHASE 2:",
-        "collections =",
-        len(collections),
-        "calibre_books =",
-        len(calibre_books),
-        "device_books =",
-        len(device_books),
-        "excluded =",
-        len(excluded_collections),
-        flush=True,
-    )
+    calibre_filename_to_book_id: dict[str, int | None] = {}
 
-    device_filename_to_uuid: dict[str, str] = {}
+    for book_id in calibre_books:
+        for filename in db.format_files(book_id).values():
+            if filename in calibre_filename_to_book_id:
+                calibre_filename_to_book_id[filename] = None
+            else:
+                calibre_filename_to_book_id[filename] = book_id
 
-    for uuid, data in device_books.items():
-        filename = Path(data["lpath"]).name
-
-        device_filename_to_uuid.setdefault(
-            filename,
-            uuid,
-        )
-
-    print(
-        "KOCO PHASE 2:",
-        "device filenames =",
-        len(device_filename_to_uuid),
-        flush=True,
-    )
-
-    calibre_uuid_to_book_id: dict[str, int] = {
-        book["uuid"]: book_id for book_id, book in calibre_books.items()
+    result: dict[str, set[int]] = {
+        collection_name: set() for collection_name in koreader_collections
     }
 
-    print(
-        "KOCO PHASE 2:",
-        "calibre UUIDs =",
-        len(calibre_uuid_to_book_id),
-        flush=True,
-    )
-
-    initial_values: dict[int, set[str]] = {}
-
-    total_files = 0
-    matched_device = 0
-    matched_calibre = 0
-
-    for collection_name, collection_data in collections.items():
-        if collection_name not in excluded_collections:
-            print(
-                "KOCO PHASE 2 COLLECTION:",
-                repr(collection_name),
-                "files =",
-                repr(collection_data["files"]),
-                flush=True,
-            )
-
-        if collection_name in excluded_collections:
-            continue
-
-        for relative_path in collection_data["files"]:
-            total_files += 1
-
-            filename = Path(relative_path).name
-
-            matching_uuid = device_filename_to_uuid.get(
-                filename,
-            )
-
-            if matching_uuid is None:
-                continue
-
-            matched_device += 1
-
-            book_id = calibre_uuid_to_book_id.get(
-                matching_uuid,
-            )
+    for collection_name, lpaths in koreader_collections.items():
+        for lpath in lpaths:
+            filename = os.path.basename(lpath)
+            book_id = calibre_filename_to_book_id.get(filename)
 
             if book_id is None:
                 continue
 
-            matched_calibre += 1
+            result[collection_name].add(book_id)
 
-            initial_values.setdefault(
-                book_id,
-                set(),
-            ).add(collection_name)
+    return result
 
-    print(
-        "KOCO PHASE 2:",
-        "total_files =",
-        total_files,
-        "matched_device =",
-        matched_device,
-        "matched_calibre =",
-        matched_calibre,
-        "initial_books =",
-        len(initial_values),
-        flush=True,
+
+def get_empty_collections(
+    db,
+) -> set[str]:
+    value = db.pref(EMPTY_COLLECTIONS_PREF)
+
+    if not isinstance(value, list):
+        return set()
+
+    return {name.strip() for name in value if isinstance(name, str) and name.strip()}
+
+
+def set_empty_collections(
+    db,
+    collections: set[str],
+) -> None:
+    db.set_pref(
+        EMPTY_COLLECTIONS_PREF,
+        sorted(
+            {name.strip() for name in collections if name.strip()},
+            key=str.casefold,
+        ),
     )
-
-    if initial_values:
-        db.set_field(
-            "#koreader_collections",
-            {
-                book_id: tuple(
-                    sorted(
-                        collection_names,
-                        key=str.casefold,
-                    )
-                )
-                for book_id, collection_names in initial_values.items()
-            },
-            allow_case_change=False,
-        )
-
-    return initial_values

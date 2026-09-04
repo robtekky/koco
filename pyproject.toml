@@ -13,3 +13,8 @@ exclude = ["tests"]
 
 [tool.ruff.lint]
 ignore = ["N999"]
+
+[tool.coverage.run]
+omit = [
+    "tests/*",
+]

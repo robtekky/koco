@@ -16,25 +16,12 @@ prefs = JSONConfig(
 
 prefs.defaults["excluded_collections"] = []
 prefs.defaults["collection_column_name"] = "KOReader Collections"
-prefs.defaults["collection_column_created"] = False
 
 
 def get_collection_column_name() -> str:
     column_name = str(prefs["collection_column_name"]).strip()
 
     return column_name or "KOReader Collections"
-
-
-def is_collection_column_created() -> bool:
-    return bool(prefs["collection_column_created"])
-
-
-def mark_collection_column_created() -> None:
-    prefs["collection_column_created"] = True
-
-
-def reset_collection_column_created() -> None:
-    prefs["collection_column_created"] = False
 
 
 class ConfigWidget(QWidget):

@@ -2,19 +2,24 @@ import unittest
 from types import SimpleNamespace
 
 from calibre_plugins.koreader_collections.calibre_state import (
+    build_calibre_collections_from_koreader,
     build_calibre_state,
     create_collection_column,
+    get_empty_collections,
     has_collection_column,
-    initialize_collection_values,
+    is_collection_column_owned,
+    set_empty_collections,
 )
 
 
 class FakeDB:
-    def __init__(self, books, has_column=True):
+    def __init__(self, books, has_column=True, formats=None):
         self.books = books
+        self.formats = formats or {}
         self.field_metadata = {"#koreader_collections": {}} if has_column else {}
         self.created_columns = []
         self.set_field_calls = []
+        self.prefs = {}
 
     def all_book_ids(self):
         return list(self.books)
@@ -49,8 +54,17 @@ class FakeDB:
             default_value,
         )
 
+    def format_files(self, book_id):
+        return self.formats.get(book_id, {})
+
     def create_custom_column(self, **kwargs):
         self.created_columns.append(kwargs)
+
+    def pref(self, key):
+        return self.prefs.get(key)
+
+    def set_pref(self, key, value):
+        self.prefs[key] = value
 
     def set_field(
         self,
@@ -107,6 +121,11 @@ class TestCollectionColumn(unittest.TestCase):
             ],
         )
 
+        self.assertEqual(
+            db.pref("koreader_collections_column"),
+            "KOReader Collections",
+        )
+
     def test_create_collection_column_with_custom_name(self):
         db = FakeDB({})
 
@@ -129,6 +148,84 @@ class TestCollectionColumn(unittest.TestCase):
             ],
         )
 
+        self.assertEqual(
+            db.pref("koreader_collections_column"),
+            "Colecciones de KOReader",
+        )
+
+    def test_collection_column_is_owned_when_marked(self):
+        db = FakeDB({})
+
+        db.set_pref(
+            "koreader_collections_column",
+            "KOReader Collections",
+        )
+
+        self.assertTrue(
+            is_collection_column_owned(
+                db,
+                "KOReader Collections",
+            ),
+        )
+
+    def test_collection_column_is_not_owned_when_unmarked(self):
+        db = FakeDB({})
+
+        self.assertFalse(
+            is_collection_column_owned(
+                db,
+                "KOReader Collections",
+            ),
+        )
+
+    def test_empty_collections_default_to_empty_set(self):
+        db = FakeDB({})
+
+        self.assertEqual(
+            get_empty_collections(db),
+            set(),
+        )
+
+    def test_set_and_get_empty_collections(self):
+        db = FakeDB({})
+
+        set_empty_collections(
+            db,
+            {
+                "Historia",
+                "Fantasía",
+            },
+        )
+
+        self.assertEqual(
+            get_empty_collections(db),
+            {
+                "Historia",
+                "Fantasía",
+            },
+        )
+
+    def test_set_empty_collections_strips_and_discards_blank_names(self):
+        db = FakeDB({})
+
+        set_empty_collections(
+            db,
+            {
+                " Historia ",
+                "  ",
+                "",
+                "Fantasía",
+            },
+        )
+
+        self.assertEqual(
+            get_empty_collections(db),
+            {
+                "Historia",
+                "Fantasía",
+            },
+        )
+
 
 class TestBuildCalibreState(unittest.TestCase):
     def test_empty_multiple_column(self):
@@ -146,6 +243,105 @@ class TestBuildCalibreState(unittest.TestCase):
         self.assertEqual(
             collections,
             {},
+        )
+
+        self.assertEqual(
+            books[1]["collections"],
+            set(),
+        )
+
+    def test_missing_collection_column_uses_empty_value(self):
+        db = FakeDB(
+            {
+                1: {
+                    "uuid": "uuid-1",
+                },
+            },
+            has_column=False,
+        )
+
+        collections, books = build_calibre_state(db)
+
+        self.assertEqual(
+            collections,
+            {},
+        )
+
+        self.assertEqual(
+            books[1]["collections"],
+            set(),
+        )
+
+    def test_none_collection_value_uses_empty_value(self):
+        db = FakeDB(
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": None,
+                },
+            }
+        )
+
+        collections, books = build_calibre_state(db)
+
+        self.assertEqual(
+            collections,
+            {},
+        )
+
+        self.assertEqual(
+            books[1]["collections"],
+            set(),
+        )
+
+    def test_scalar_collection_value_is_normalized_to_tuple(self):
+        db = FakeDB(
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": " Science ",
+                },
+            }
+        )
+
+        collections, books = build_calibre_state(db)
+
+        self.assertEqual(
+            collections,
+            {
+                "Science": {1},
+            },
+        )
+
+        self.assertEqual(
+            books[1]["collections"],
+            {"Science"},
+        )
+
+    def test_preserves_explicit_empty_collections(self):
+        db = FakeDB(
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": (),
+                },
+            }
+        )
+
+        set_empty_collections(
+            db,
+            {
+                "Empty Collection",
+            },
+        )
+
+        collections, books = build_calibre_state(db)
+
+        self.assertEqual(
+            collections,
+            {
+                "Empty Collection": set(),
+            },
         )
 
         self.assertEqual(
@@ -208,176 +404,12 @@ class TestBuildCalibreState(unittest.TestCase):
         )
 
 
-class TestInitializeCollectionValues(unittest.TestCase):
-    def test_maps_collection_lpath_to_calibre_book(self):
-        db = FakeDB(
-            {
-                1: {
-                    "uuid": "uuid-1",
-                    "collections": (),
-                },
-            }
-        )
-
-        collections = {
+class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
+    def test_resolves_koreader_memberships_to_calibre_book_ids(self):
+        koreader_collections = {
             "Books": {
-                "files": {
-                    "/mnt/us/koreader/books/book-one.epub": {
-                        "index": 1,
-                        "order": 7,
-                    },
-                },
-            },
-        }
-
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": set(),
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "/mnt/us/koreader/books/book-one.epub",
-            },
-        }
-
-        result = initialize_collection_values(
-            db,
-            collections,
-            calibre_books,
-            device_books,
-            set(),
-        )
-
-        self.assertEqual(
-            result,
-            {
-                1: {"Books"},
-            },
-        )
-
-        self.assertEqual(
-            db.set_field_calls,
-            [
-                {
-                    "column": "#koreader_collections",
-                    "values": {
-                        1: ("Books",),
-                    },
-                    "allow_case_change": False,
-                }
-            ],
-        )
-
-    def test_excluded_collection_is_not_initialized(self):
-        db = FakeDB(
-            {
-                1: {
-                    "uuid": "uuid-1",
-                    "collections": (),
-                },
-            }
-        )
-
-        collections = {
-            "Terror": {
-                "files": {
-                    "/mnt/us/koreader/books/book-one.epub": {
-                        "index": 1,
-                        "order": 1,
-                    },
-                },
-            },
-        }
-
-        calibre_books = {
-            1: {
-                "uuid": "uuid-1",
-                "collections": set(),
-            },
-        }
-
-        device_books = {
-            "uuid-1": {
-                "lpath": "/mnt/us/koreader/books/book-one.epub",
-            },
-        }
-
-        result = initialize_collection_values(
-            db,
-            collections,
-            calibre_books,
-            device_books,
-            {"Terror"},
-        )
-
-        self.assertEqual(
-            result,
-            {},
-        )
-
-        self.assertEqual(
-            db.set_field_calls,
-            [],
-        )
-
-    def test_book_missing_from_calibre_is_ignored(self):
-        db = FakeDB({})
-
-        collections = {
-            "Books": {
-                "files": {
-                    "/mnt/us/koreader/books/book-one.epub": {
-                        "index": 1,
-                        "order": 1,
-                    },
-                },
-            },
-        }
-
-        result = initialize_collection_values(
-            db,
-            collections,
-            {},
-            {
-                "uuid-1": {
-                    "lpath": "/mnt/us/koreader/books/book-one.epub",
-                },
-            },
-            set(),
-        )
-
-        self.assertEqual(result, {})
-
-        self.assertEqual(
-            db.set_field_calls,
-            [],
-        )
-
-    def test_duplicate_device_filenames_keep_first_match(self):
-        db = FakeDB(
-            {
-                1: {
-                    "uuid": "uuid-1",
-                    "collections": (),
-                },
-                2: {
-                    "uuid": "uuid-2",
-                    "collections": (),
-                },
-            }
-        )
-
-        collections = {
-            "Books": {
-                "files": {
-                    "/mnt/us/koreader/books/same.epub": {
-                        "index": 1,
-                        "order": 1,
-                    },
-                },
+                "/mnt/us/books/one.epub",
+                "/mnt/us/books/two.epub",
             },
         }
 
@@ -392,27 +424,246 @@ class TestInitializeCollectionValues(unittest.TestCase):
             },
         }
 
-        device_books = {
-            "uuid-1": {
-                "lpath": "same.epub",
-            },
-            "uuid-2": {
-                "lpath": "same.epub",
-            },
-        }
-
-        result = initialize_collection_values(
-            db,
-            collections,
+        db = FakeDB(
             calibre_books,
-            device_books,
-            set(),
+            formats={
+                1: {"EPUB": "one.epub"},
+                2: {"EPUB": "two.epub"},
+            },
+        )
+
+        result = build_calibre_collections_from_koreader(
+            koreader_collections,
+            calibre_books,
+            db,
         )
 
         self.assertEqual(
             result,
             {
-                1: {"Books"},
+                "Books": {1, 2},
+            },
+        )
+
+    def test_preserves_empty_koreader_collection(self):
+        result = build_calibre_collections_from_koreader(
+            {
+                "Empty": set(),
+            },
+            {},
+            FakeDB({}),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Empty": set(),
+            },
+        )
+
+    def test_preserves_collection_when_no_books_resolve(self):
+        result = build_calibre_collections_from_koreader(
+            {
+                "Books": {
+                    "/mnt/us/books/unknown.epub",
+                },
+            },
+            {},
+            FakeDB({}),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": set(),
+            },
+        )
+
+    def test_ignores_koreader_memberships_without_calibre_book(self):
+        db = FakeDB(
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": set(),
+                },
+            },
+            formats={
+                1: {"EPUB": "known.epub"},
+            },
+        )
+
+        result = build_calibre_collections_from_koreader(
+            {
+                "Books": {
+                    "/mnt/us/books/known.epub",
+                    "/mnt/us/books/unknown.epub",
+                },
+            },
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": set(),
+                },
+            },
+            db,
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1},
+            },
+        )
+
+    def test_excluded_collection_keeps_memberships(self):
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": set(),
+            },
+            2: {
+                "uuid": "uuid-2",
+                "collections": set(),
+            },
+        }
+
+        db = FakeDB(
+            calibre_books,
+            formats={
+                1: {"EPUB": "one.epub"},
+                2: {"EPUB": "two.epub"},
+            },
+        )
+
+        result = build_calibre_collections_from_koreader(
+            {
+                "Books": {
+                    "/mnt/us/books/one.epub",
+                },
+                "Excluded": {
+                    "/mnt/us/books/two.epub",
+                },
+            },
+            calibre_books,
+            db,
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1},
+                "Excluded": {2},
+            },
+        )
+
+    def test_book_can_belong_to_multiple_collections(self):
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": set(),
+            },
+        }
+
+        db = FakeDB(
+            calibre_books,
+            formats={
+                1: {"EPUB": "one.epub"},
+            },
+        )
+
+        result = build_calibre_collections_from_koreader(
+            {
+                "Books": {
+                    "/mnt/us/books/one.epub",
+                },
+                "Science": {
+                    "/mnt/us/books/one.epub",
+                },
+            },
+            calibre_books,
+            db,
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": {1},
+                "Science": {1},
+            },
+        )
+
+    def test_does_not_resolve_ambiguous_same_basename(self):
+        koreader_collections = {
+            "Fiction": {
+                "Books/Dune.epub",
+                "SciFi/Dune.epub",
+            },
+        }
+
+        calibre_books = {
+            1: {
+                "id": 1,
+                "uuid": "uuid-books",
+                "collections": set(),
+            },
+            2: {
+                "id": 2,
+                "uuid": "uuid-scifi",
+                "collections": set(),
+            },
+        }
+
+        db = FakeDB(
+            calibre_books,
+            formats={
+                1: {"EPUB": "Dune.epub"},
+                2: {"EPUB": "Dune.epub"},
+            },
+        )
+
+        result = build_calibre_collections_from_koreader(
+            koreader_collections,
+            calibre_books,
+            db,
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Fiction": set(),
+            },
+        )
+
+    def test_ignores_filename_not_present_in_calibre(self):
+        calibre_books = {
+            1: {
+                "id": 1,
+                "uuid": "uuid-1",
+                "collections": set(),
+            },
+        }
+
+        db = FakeDB(
+            calibre_books,
+            formats={
+                1: {"EPUB": "known.epub"},
+            },
+        )
+
+        result = build_calibre_collections_from_koreader(
+            {
+                "Books": {
+                    "books/unknown.epub",
+                },
+            },
+            calibre_books=calibre_books,
+            db=db,
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": set(),
             },
         )
 
