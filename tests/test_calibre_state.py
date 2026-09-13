@@ -406,13 +406,6 @@ class TestBuildCalibreState(unittest.TestCase):
 
 class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
     def test_resolves_koreader_memberships_to_calibre_book_ids(self):
-        koreader_collections = {
-            "Books": {
-                "/mnt/us/books/one.epub",
-                "/mnt/us/books/two.epub",
-            },
-        }
-
         calibre_books = {
             1: {
                 "uuid": "uuid-1",
@@ -424,18 +417,15 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
             },
         }
 
-        db = FakeDB(
-            calibre_books,
-            formats={
-                1: {"EPUB": "one.epub"},
-                2: {"EPUB": "two.epub"},
-            },
-        )
-
         result = build_calibre_collections_from_koreader(
-            koreader_collections,
+            {
+                "Books": {
+                    "/mnt/us/books/one - Author (1).epub",
+                    "/mnt/us/books/two - Author (2).epub",
+                },
+            },
             calibre_books,
-            db,
+            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -465,7 +455,7 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
         result = build_calibre_collections_from_koreader(
             {
                 "Books": {
-                    "/mnt/us/books/unknown.epub",
+                    "/mnt/us/books/unknown - Author (999).epub",
                 },
             },
             {},
@@ -480,32 +470,22 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
         )
 
     def test_ignores_koreader_memberships_without_calibre_book(self):
-        db = FakeDB(
-            {
-                1: {
-                    "uuid": "uuid-1",
-                    "collections": set(),
-                },
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": set(),
             },
-            formats={
-                1: {"EPUB": "known.epub"},
-            },
-        )
+        }
 
         result = build_calibre_collections_from_koreader(
             {
                 "Books": {
-                    "/mnt/us/books/known.epub",
-                    "/mnt/us/books/unknown.epub",
+                    "/mnt/us/books/known - Author (1).epub",
+                    "/mnt/us/books/unknown - Author (999).epub",
                 },
             },
-            {
-                1: {
-                    "uuid": "uuid-1",
-                    "collections": set(),
-                },
-            },
-            db,
+            calibre_books,
+            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -527,25 +507,17 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
             },
         }
 
-        db = FakeDB(
-            calibre_books,
-            formats={
-                1: {"EPUB": "one.epub"},
-                2: {"EPUB": "two.epub"},
-            },
-        )
-
         result = build_calibre_collections_from_koreader(
             {
                 "Books": {
-                    "/mnt/us/books/one.epub",
+                    "/mnt/us/books/one - Author (1).epub",
                 },
                 "Excluded": {
-                    "/mnt/us/books/two.epub",
+                    "/mnt/us/books/two - Author (2).epub",
                 },
             },
             calibre_books,
-            db,
+            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -564,24 +536,17 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
             },
         }
 
-        db = FakeDB(
-            calibre_books,
-            formats={
-                1: {"EPUB": "one.epub"},
-            },
-        )
-
         result = build_calibre_collections_from_koreader(
             {
                 "Books": {
-                    "/mnt/us/books/one.epub",
+                    "/mnt/us/books/one - Author (1).epub",
                 },
                 "Science": {
-                    "/mnt/us/books/one.epub",
+                    "/mnt/us/books/one - Author (1).epub",
                 },
             },
             calibre_books,
-            db,
+            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -592,72 +557,103 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
             },
         )
 
-    def test_does_not_resolve_ambiguous_same_basename(self):
-        koreader_collections = {
-            "Fiction": {
-                "Books/Dune.epub",
-                "SciFi/Dune.epub",
-            },
-        }
-
+    def test_same_book_id_resolves_regardless_of_filename(self):
         calibre_books = {
-            1: {
-                "id": 1,
-                "uuid": "uuid-books",
-                "collections": set(),
-            },
-            2: {
-                "id": 2,
-                "uuid": "uuid-scifi",
+            45: {
+                "uuid": "uuid-45",
                 "collections": set(),
             },
         }
-
-        db = FakeDB(
-            calibre_books,
-            formats={
-                1: {"EPUB": "Dune.epub"},
-                2: {"EPUB": "Dune.epub"},
-            },
-        )
 
         result = build_calibre_collections_from_koreader(
-            koreader_collections,
+            {
+                "Fiction": {
+                    "/some/path/Al faro - Virginia Woolf (45).epub",
+                },
+            },
             calibre_books,
-            db,
+            FakeDB(calibre_books),
         )
 
         self.assertEqual(
             result,
             {
-                "Fiction": set(),
+                "Fiction": {45},
             },
         )
 
-    def test_ignores_filename_not_present_in_calibre(self):
+    def test_full_device_path_is_irrelevant_to_resolution(self):
+        calibre_books = {
+            45: {
+                "uuid": "uuid-45",
+                "collections": set(),
+            },
+        }
+
+        result = build_calibre_collections_from_koreader(
+            {
+                "Fiction": {
+                    (
+                        "/home/roberto/Projects/myprojects/lua/koreader-dev/"
+                        "books/Al faro - Virginia Woolf (45).epub"
+                    ),
+                },
+            },
+            calibre_books,
+            FakeDB(calibre_books),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Fiction": {45},
+            },
+        )
+
+    def test_ignores_filename_without_book_id(self):
         calibre_books = {
             1: {
-                "id": 1,
                 "uuid": "uuid-1",
                 "collections": set(),
             },
         }
 
-        db = FakeDB(
+        result = build_calibre_collections_from_koreader(
+            {
+                "Books": {
+                    (
+                        "/mnt/us/books/!Aja! Paradojas que te hacen pensar "
+                        "- Martin Gardner.epub"
+                    ),
+                },
+            },
             calibre_books,
-            formats={
-                1: {"EPUB": "known.epub"},
+            FakeDB(calibre_books),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "Books": set(),
             },
         )
+
+    def test_ignores_nonexistent_book_id(self):
+        calibre_books = {
+            1: {
+                "uuid": "uuid-1",
+                "collections": set(),
+            },
+        }
 
         result = build_calibre_collections_from_koreader(
             {
                 "Books": {
-                    "books/unknown.epub",
+                    "/mnt/us/books/unknown - Author (999).epub",
                 },
             },
-            calibre_books=calibre_books,
-            db=db,
+            calibre_books,
+            FakeDB(calibre_books),
         )
 
         self.assertEqual(

@@ -1,10 +1,13 @@
 import os
+import re
 
 from .models import CalibreBook
 
 COLLECTION_COLUMN_LABEL = "koreader_collections"
 COLLECTION_COLUMN_PREF = "koreader_collections_column"
 EMPTY_COLLECTIONS_PREF = "koreader_collections_empty"
+
+_DEVICE_BOOK_ID_RE = re.compile(r"\((\d+)\)(?:\.[^.]+)?$")
 
 
 def build_calibre_state(
@@ -117,18 +120,12 @@ def build_calibre_collections_from_koreader(
     Collection names are preserved even when they have no resolvable books.
     Only memberships that can be resolved to a Calibre book are included.
 
-    Excluded collections are preserved as collection names but their
-    memberships are not managed by this plugin.
+    The Calibre book ID is encoded in the device filename as a trailing
+    ``(book_id)`` component. The full KOReader path is deliberately not
+    reconstructed or modified here; it remains available to the caller for
+    subsequent device updates.
     """
-
-    calibre_filename_to_book_id: dict[str, int | None] = {}
-
-    for book_id in calibre_books:
-        for filename in db.format_files(book_id).values():
-            if filename in calibre_filename_to_book_id:
-                calibre_filename_to_book_id[filename] = None
-            else:
-                calibre_filename_to_book_id[filename] = book_id
+    _ = db
 
     result: dict[str, set[int]] = {
         collection_name: set() for collection_name in koreader_collections
@@ -137,9 +134,14 @@ def build_calibre_collections_from_koreader(
     for collection_name, lpaths in koreader_collections.items():
         for lpath in lpaths:
             filename = os.path.basename(lpath)
-            book_id = calibre_filename_to_book_id.get(filename)
+            match = _DEVICE_BOOK_ID_RE.search(filename)
 
-            if book_id is None:
+            if match is None:
+                continue
+
+            book_id = int(match.group(1))
+
+            if book_id not in calibre_books:
                 continue
 
             result[collection_name].add(book_id)
