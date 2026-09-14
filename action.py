@@ -177,6 +177,8 @@ class KOReaderCollections(InterfaceAction):
     def _refresh_koreader_collections(
         self,
         device,
+        *,
+        force: bool = False,
     ) -> None:
         db = self.gui.current_db.new_api
 
@@ -212,7 +214,7 @@ class KOReaderCollections(InterfaceAction):
         # Establish/rebase the Calibre desired state.
         # ------------------------------------------------------------
 
-        if self._koreader_base is None:
+        if force or self._koreader_base is None:
             desired_collections = {
                 collection_name: set(book_ids)
                 for collection_name, book_ids in new_base.items()
@@ -323,6 +325,7 @@ class KOReaderCollections(InterfaceAction):
         try:
             self._refresh_koreader_collections(
                 device,
+                force=True,
             )
 
             info_dialog(
@@ -417,13 +420,13 @@ class KOReaderCollections(InterfaceAction):
         def apply_grid_changes(
             _original_memberships: dict[int, frozenset[str]],
             current_memberships: dict[int, set[str]],
-            new_collections: set[str],
-            removed_collections: set[str],
+            collections: set[str],
+            _new_collections: set[str],
+            _removed_collections: set[str],
         ) -> None:
             self._apply_grid_values(
                 current_memberships,
-                new_collections,
-                removed_collections,
+                collections,
             )
 
         dialog = CollectionGridDialog(
@@ -439,8 +442,7 @@ class KOReaderCollections(InterfaceAction):
     def _apply_grid_values(
         self,
         current_memberships: dict[int, set[str]],
-        new_collections: set[str],
-        removed_collections: set[str],
+        collections: set[str],
     ) -> None:
         db = self.gui.current_db.new_api
 
@@ -454,16 +456,8 @@ class KOReaderCollections(InterfaceAction):
             for book_id, memberships in current_memberships.items()
         }
 
-        empty_collections = get_empty_collections(db)
+        empty_collections = set(collections)
 
-        empty_collections.update(
-            new_collections,
-        )
-        empty_collections.difference_update(
-            removed_collections,
-        )
-
-        # A collection that currently has book memberships is not empty.
         for memberships in current_memberships.values():
             empty_collections.difference_update(
                 memberships,

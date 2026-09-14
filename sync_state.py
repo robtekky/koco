@@ -1,12 +1,15 @@
+import os
+
 from .models import CalibreBook, DeviceBook
 
 
-def build_calibre_lpaths_by_collection(
+def build_calibre_basenames_by_collection(
     calibre_books: dict[int, CalibreBook],
     device_books: dict[str, DeviceBook],
 ) -> dict[str, set[str]]:
     """
-    Build the KOReader lpaths for each Calibre collection.
+    Build the basenames of managed KOReader books for each Calibre
+    collection.
 
     Only books that can be resolved to a book on the connected KOReader
     device participate.
@@ -20,13 +23,10 @@ def build_calibre_lpaths_by_collection(
         if device_book is None:
             continue
 
-        lpath = device_book["lpath"]
+        basename = os.path.basename(device_book["lpath"])
 
         for collection_name in book["collections"]:
-            result.setdefault(
-                collection_name,
-                set(),
-            ).add(lpath)
+            result.setdefault(collection_name, set()).add(basename)
 
     return result
 
@@ -111,64 +111,76 @@ def build_sync_update(
     excluded_collections: set[str],
 ) -> dict[str, dict[str, set[str]] | set[str]]:
     """
-    Build an UPDATE_COLLECTIONS payload that makes KOReader match Calibre.
+    Build the collection update required to make KOReader match Calibre.
 
-    GET_COLLECTIONS is the complete current KOReader state.
+    KOReader collection membership is represented by book basenames.
 
-    Collections present in KOReader but absent from Calibre are removed.
-    Collections present in Calibre but absent from KOReader are created.
-    Membership differences are synchronized directly.
-
-    Excluded collections are ignored completely.
+    Only books managed by Calibre may be added or removed. Unmanaged
+    KOReader books are never touched.
     """
 
-    calibre_lpaths = build_calibre_lpaths_by_collection(
+    calibre_basenames = build_calibre_basenames_by_collection(
         calibre_books,
         device_books,
     )
 
-    managed_lpaths = {device_book["lpath"] for device_book in device_books.values()}
+    managed_basenames = {
+        os.path.basename(device_book["lpath"]) for device_book in device_books.values()
+    }
 
-    # Include collections that currently have no resolvable books.
     desired_collections = set(calibre_collections) - excluded_collections
-
     current_collections = set(koreader_collections) - excluded_collections
 
-    add_collections = desired_collections - current_collections
-
-    remove_collections = {
-        collection_name
-        for collection_name in current_collections - desired_collections
-        if koreader_collections[collection_name] <= managed_lpaths
-    }
+    add_collections: set[str] = set()
+    remove_collections: set[str] = set()
 
     add: dict[str, set[str]] = {}
     remove: dict[str, set[str]] = {}
 
+    # Collections present in Calibre but not currently on KOReader.
+    for collection_name in desired_collections - current_collections:
+        add_collections.add(collection_name)
+
+        desired_basenames = calibre_basenames.get(
+            collection_name,
+            set(),
+        )
+
+        if desired_basenames:
+            add[collection_name] = set(desired_basenames)
+
+    # Collections no longer present in Calibre.
+    #
+    # If every member is managed, the whole collection can be removed.
+    # If it contains unmanaged books, preserve the collection and remove
+    # only the managed memberships.
+    for collection_name in current_collections - desired_collections:
+        current_basenames = koreader_collections[collection_name]
+
+        managed_members = current_basenames & managed_basenames
+        unmanaged_members = current_basenames - managed_basenames
+
+        if not unmanaged_members:
+            remove_collections.add(collection_name)
+        elif managed_members:
+            remove[collection_name] = set(managed_members)
+
+    # Collections present in both Calibre and KOReader.
     for collection_name in desired_collections & current_collections:
-        desired_files = calibre_lpaths.get(
+        desired_basenames = calibre_basenames.get(
             collection_name,
             set(),
         )
-        current_files = koreader_collections[collection_name]
+        current_basenames = koreader_collections[collection_name]
 
-        files_to_add = desired_files - current_files
-        files_to_remove = (current_files & managed_lpaths) - desired_files
+        additions = desired_basenames - current_basenames
+        removals = (current_basenames & managed_basenames) - desired_basenames
 
-        if files_to_add:
-            add[collection_name] = files_to_add
+        if additions:
+            add[collection_name] = set(additions)
 
-        if files_to_remove:
-            remove[collection_name] = files_to_remove
-
-    for collection_name in add_collections:
-        files = calibre_lpaths.get(
-            collection_name,
-            set(),
-        )
-
-        if files:
-            add[collection_name] = files
+        if removals:
+            remove[collection_name] = set(removals)
 
     update: dict[str, dict[str, set[str]] | set[str]] = {}
 

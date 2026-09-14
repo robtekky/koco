@@ -39,6 +39,7 @@ class CollectionGridDialog(QDialog):
                 dict[int, set[str]],
                 set[str],
                 set[str],
+                set[str],
             ],
             None,
         ],
@@ -284,7 +285,7 @@ class CollectionGridDialog(QDialog):
         status_layout.addStretch()
 
         self.cancel_button = QPushButton(
-            "Cancel",
+            "Close",
         )
 
         self.cancel_button.clicked.connect(

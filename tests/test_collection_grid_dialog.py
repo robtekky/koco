@@ -347,6 +347,7 @@ class TestCollectionGridDialog(unittest.TestCase):
                 2: {"Historia"},
                 3: {"Historia"},
             },
+            {"Fantasía", "Historia"},
             set(),
             set(),
         )

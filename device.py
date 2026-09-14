@@ -44,6 +44,7 @@ def build_device_book_index(
 
         result[str(uuid)] = {
             "lpath": str(lpath),
+            "path": str(book.path),
             "book": book,
         }
 

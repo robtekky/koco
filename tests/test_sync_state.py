@@ -1,15 +1,15 @@
 import unittest
 
 from calibre_plugins.koreader_collections.sync_state import (
-    build_calibre_lpaths_by_collection,
+    build_calibre_basenames_by_collection,
     build_collection_update_payload,
     build_sync_update,
     rebase_calibre_collections,
 )
 
 
-class TestBuildCalibreLpathsByCollection(unittest.TestCase):
-    def test_resolves_calibre_books_to_koreader_lpaths(self):
+class TestBuildCalibreBasenamesByCollection(unittest.TestCase):
+    def test_resolves_calibre_books_to_koreader_basenames(self):
         calibre_books = {
             1: {
                 "uuid": "uuid-1",
@@ -23,11 +23,12 @@ class TestBuildCalibreLpathsByCollection(unittest.TestCase):
 
         device_books = {
             "uuid-1": {
-                "lpath": "/mnt/us/books/book-one.epub",
+                "lpath": "book-one.epub",
+                "path": "/mnt/us/books/book-one.epub",
             },
         }
 
-        result = build_calibre_lpaths_by_collection(
+        result = build_calibre_basenames_by_collection(
             calibre_books,
             device_books,
         )
@@ -36,7 +37,7 @@ class TestBuildCalibreLpathsByCollection(unittest.TestCase):
             result,
             {
                 "Books": {
-                    "/mnt/us/books/book-one.epub",
+                    "book-one.epub",
                 },
             },
         )
@@ -54,11 +55,12 @@ class TestBuildCalibreLpathsByCollection(unittest.TestCase):
 
         device_books = {
             "uuid-1": {
-                "lpath": "/mnt/us/koreader/books/book-one.epub",
+                "lpath": "book-one.epub",
+                "path": "/mnt/us/koreader/books/book-one.epub",
             },
         }
 
-        result = build_calibre_lpaths_by_collection(
+        result = build_calibre_basenames_by_collection(
             calibre_books,
             device_books,
         )
@@ -67,10 +69,10 @@ class TestBuildCalibreLpathsByCollection(unittest.TestCase):
             result,
             {
                 "Books": {
-                    "/mnt/us/koreader/books/book-one.epub",
+                    "book-one.epub",
                 },
                 "Science": {
-                    "/mnt/us/koreader/books/book-one.epub",
+                    "book-one.epub",
                 },
             },
         )
@@ -83,7 +85,7 @@ class TestBuildCalibreLpathsByCollection(unittest.TestCase):
             },
         }
 
-        result = build_calibre_lpaths_by_collection(
+        result = build_calibre_basenames_by_collection(
             calibre_books,
             {},
         )
@@ -107,7 +109,7 @@ class TestBuildCalibreLpathsByCollection(unittest.TestCase):
             },
         }
 
-        result = build_calibre_lpaths_by_collection(
+        result = build_calibre_basenames_by_collection(
             calibre_books,
             device_books,
         )
@@ -392,7 +394,8 @@ class TestBuildSyncUpdate(unittest.TestCase):
 
         device_books = {
             "uuid-1": {
-                "lpath": "/mnt/us/books/book.epub",
+                "lpath": "book.epub",
+                "path": "/mnt/us/books/book.epub",
             },
         }
 
@@ -409,7 +412,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
             {
                 "add": {
                     "Books": {
-                        "/mnt/us/books/book.epub",
+                        "book.epub",
                     },
                 },
                 "add_collections": {"Books"},
@@ -442,13 +445,14 @@ class TestBuildSyncUpdate(unittest.TestCase):
             {},
             {
                 "uuid-old": {
-                    "lpath": "/mnt/us/books/old.epub",
+                    "lpath": "old.epub",
+                    "path": "/mnt/us/books/old.epub",
                     "book": object(),
                 },
             },
             {
                 "Old": {
-                    "/mnt/us/books/old.epub",
+                    "old.epub",
                 },
             },
             set(),
@@ -462,7 +466,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
         )
 
     def test_preserves_unmanaged_membership_in_existing_collection(self):
-        unmanaged_path = "/mnt/us/koreader/books/unmanaged.epub"
+        unmanaged_basename = "unmanaged.epub"
 
         result = build_sync_update(
             {
@@ -472,7 +476,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
             {},
             {
                 "Books": {
-                    unmanaged_path,
+                    unmanaged_basename,
                 },
             },
             set(),
@@ -481,7 +485,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
         self.assertEqual(result, {})
 
     def test_preserves_collection_with_unmanaged_book(self):
-        unmanaged_path = "/mnt/us/koreader/books/unmanaged.epub"
+        unmanaged_basename = "unmanaged.epub"
 
         result = build_sync_update(
             {},
@@ -489,7 +493,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
             {},
             {
                 "Books": {
-                    unmanaged_path,
+                    unmanaged_basename,
                 },
             },
             set(),
@@ -529,10 +533,12 @@ class TestBuildSyncUpdate(unittest.TestCase):
 
         device_books = {
             "uuid-1": {
-                "lpath": "/mnt/us/books/new.epub",
+                "lpath": "new.epub",
+                "path": "/mnt/us/books/new.epub",
             },
             "uuid-old": {
-                "lpath": "/mnt/us/koreader/books/old.epub",
+                "lpath": "old.epub",
+                "path": "/mnt/us/koreader/books/old.epub",
             },
         }
 
@@ -542,7 +548,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
             device_books,
             {
                 "Books": {
-                    "/mnt/us/koreader/books/old.epub",
+                    "old.epub",
                 },
             },
             set(),
@@ -553,34 +559,31 @@ class TestBuildSyncUpdate(unittest.TestCase):
             {
                 "add": {
                     "Books": {
-                        "/mnt/us/books/new.epub",
+                        "new.epub",
                     },
                 },
                 "remove": {
                     "Books": {
-                        "/mnt/us/koreader/books/old.epub",
+                        "old.epub",
                     },
                 },
             },
         )
 
-    def test_preserves_full_koreader_path_when_removing_membership(self):
-        koreader_path = "/mnt/us/koreader/books/subdir/book.epub"
-
+    def test_removes_only_managed_members_from_mixed_collection(self):
         result = build_sync_update(
-            {
-                "Books": set(),
-            },
+            {},
             {},
             {
-                "uuid-book": {
-                    "lpath": koreader_path,
-                    "book": object(),
+                "uuid-managed": {
+                    "lpath": "managed.epub",
+                    "path": "/mnt/us/books/managed.epub",
                 },
             },
             {
                 "Books": {
-                    koreader_path,
+                    "managed.epub",
+                    "unmanaged.epub",
                 },
             },
             set(),
@@ -591,7 +594,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
             {
                 "remove": {
                     "Books": {
-                        koreader_path,
+                        "managed.epub",
                     },
                 },
             },
@@ -610,12 +613,13 @@ class TestBuildSyncUpdate(unittest.TestCase):
             },
             {
                 "uuid-1": {
-                    "lpath": "/mnt/us/books/book.epub",
+                    "lpath": "book.epub",
+                    "path": "/mnt/us/books/book.epub",
                 },
             },
             {
                 "Excluded": {
-                    "/mnt/us/books/other.epub",
+                    "other.epub",
                 },
             },
             {"Excluded"},
@@ -623,7 +627,9 @@ class TestBuildSyncUpdate(unittest.TestCase):
 
         self.assertEqual(result, {})
 
-    def test_does_not_generate_false_membership_diff_for_same_book_path(self):
+    def test_does_not_generate_false_membership_diff_for_same_book_basename(
+        self,
+    ):
         calibre_collections = {
             "Books": {1},
         }
@@ -637,7 +643,8 @@ class TestBuildSyncUpdate(unittest.TestCase):
 
         device_books = {
             "uuid-1": {
-                "lpath": "/mnt/us/koreader/books/book.epub",
+                "lpath": "book.epub",
+                "path": "/mnt/us/koreader/books/book.epub",
             },
         }
 
@@ -647,7 +654,7 @@ class TestBuildSyncUpdate(unittest.TestCase):
             device_books,
             {
                 "Books": {
-                    "/mnt/us/koreader/books/book.epub",
+                    "book.epub",
                 },
             },
             set(),
@@ -656,6 +663,77 @@ class TestBuildSyncUpdate(unittest.TestCase):
         self.assertEqual(
             result,
             {},
+        )
+
+    def test_adds_existing_book_using_basename(self):
+        result = build_sync_update(
+            {
+                "Books": {1},
+            },
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": {"Books"},
+                },
+            },
+            {
+                "uuid-1": {
+                    "lpath": "book.epub",
+                    "path": "/mnt/us/books/book.epub",
+                },
+            },
+            {
+                "Other": {
+                    "book.epub",
+                },
+                "Books": set(),
+            },
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "add": {
+                    "Books": {
+                        "book.epub",
+                    },
+                },
+                "remove_collections": {"Other"},
+            },
+        )
+
+    def test_adds_uncollected_book_using_basename(self):
+        result = build_sync_update(
+            {
+                "Books": {1},
+            },
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": {"Books"},
+                },
+            },
+            {
+                "uuid-1": {
+                    "lpath": "book.epub",
+                    "path": "/mnt/us/koreader/books/book.epub",
+                },
+            },
+            {},
+            set(),
+        )
+
+        self.assertEqual(
+            result,
+            {
+                "add": {
+                    "Books": {
+                        "book.epub",
+                    },
+                },
+                "add_collections": {"Books"},
+            },
         )
 
 

@@ -9,4 +9,5 @@ class CalibreBook(TypedDict):
 
 class DeviceBook(TypedDict):
     lpath: str
+    path: str
     book: Any

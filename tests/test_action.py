@@ -326,12 +326,12 @@ class TestSyncCollections(unittest.TestCase):
             {1: {"Fantasía"}},
             {"Fantasía"},
             set(),
+            set(),
         )
 
         plugin._apply_grid_values.assert_called_once_with(
             {1: {"Fantasía"}},
             {"Fantasía"},
-            set(),
         )
 
         plugin._send_grid_update.assert_not_called()
@@ -390,9 +390,6 @@ class TestSyncCollections(unittest.TestCase):
             2: {"Terror"},
         }
 
-        new_collections = set()
-        removed_collections = set()
-
         expected_values = {
             1: (
                 "Fantasía",
@@ -403,8 +400,11 @@ class TestSyncCollections(unittest.TestCase):
 
         plugin._apply_grid_values(
             current_memberships,
-            new_collections,
-            removed_collections,
+            {
+                "Fantasía",
+                "Historia",
+                "Terror",
+            },
         )
 
         self.assertEqual(
@@ -474,8 +474,7 @@ class TestSyncCollections(unittest.TestCase):
 
         plugin._apply_grid_values(
             current_memberships={},
-            new_collections={"Nueva"},
-            removed_collections=set(),
+            collections={"Nueva"},
         )
 
         self.assertEqual(
@@ -550,8 +549,7 @@ class TestSyncCollections(unittest.TestCase):
 
         plugin._apply_grid_values(
             current_memberships={},
-            new_collections=set(),
-            removed_collections={"Historia"},
+            collections={"Terror"},
         )
 
         self.assertEqual(
@@ -630,8 +628,10 @@ class TestSyncCollections(unittest.TestCase):
             current_memberships={
                 1: {"Historia"},
             },
-            new_collections=set(),
-            removed_collections=set(),
+            collections={
+                "Historia",
+                "Terror",
+            },
         )
 
         self.assertEqual(
@@ -1325,8 +1325,8 @@ class TestSyncCollections(unittest.TestCase):
         }
 
         koreader_collections = {
-            "Fantas�a": {
-                "/mnt/us/koreader/books/book-1.epub",
+            "Fantasía": {
+                "book-1.epub",
             },
         }
 
@@ -1361,12 +1361,12 @@ class TestSyncCollections(unittest.TestCase):
         "calibre_plugins.koreader_collections.action.build_sync_update",
         return_value={
             "add": {
-                "Fantas�a": {
-                    "/mnt/us/koreader/books/book-1.epub",
+                "Fantasía": {
+                    "book-1.epub",
                 },
             },
             "add_collections": {
-                "Fantas�a",
+                "Fantasía",
             },
         },
     )
@@ -1463,12 +1463,12 @@ class TestSyncCollections(unittest.TestCase):
             "UPDATE_COLLECTIONS",
             {
                 "add": {
-                    "Fantas�a": [
-                        "/mnt/us/koreader/books/book-1.epub",
+                    "Fantasía": [
+                        "book-1.epub",
                     ],
                 },
                 "add_collections": [
-                    "Fantas�a",
+                    "Fantasía",
                 ],
             },
             wait_for_response=True,
@@ -1580,13 +1580,13 @@ class TestSyncCollections(unittest.TestCase):
         "calibre_plugins.koreader_collections.action.build_sync_update",
         return_value={
             "add": {
-                "Fantas�a": {
-                    "/mnt/us/koreader/books/book-2.epub",
+                "Fantasía": {
+                    "book-2.epub",
                 },
             },
             "remove": {
-                "Fantas�a": {
-                    "/mnt/us/koreader/books/book-1.epub",
+                "Fantasía": {
+                    "book-1.epub",
                 },
             },
         },
@@ -1662,8 +1662,8 @@ class TestSyncCollections(unittest.TestCase):
         get_koreader_device.return_value = device
 
         koreader_collections = {
-            "Fantas�a": {
-                "/mnt/us/koreader/books/book-1.epub",
+            "Fantasía": {
+                "book-1.epub",
             },
         }
 
@@ -1693,13 +1693,13 @@ class TestSyncCollections(unittest.TestCase):
             "UPDATE_COLLECTIONS",
             {
                 "add": {
-                    "Fantas�a": [
-                        "/mnt/us/koreader/books/book-2.epub",
+                    "Fantasía": [
+                        "book-2.epub",
                     ],
                 },
                 "remove": {
-                    "Fantas�a": [
-                        "/mnt/us/koreader/books/book-1.epub",
+                    "Fantasía": [
+                        "book-1.epub",
                     ],
                 },
             },
@@ -2996,6 +2996,7 @@ class TestSyncCollections(unittest.TestCase):
 
         refresh_koreader_collections.assert_called_once_with(
             device,
+            force=True,
         )
 
         info_dialog.assert_called_once_with(
@@ -3045,6 +3046,7 @@ class TestSyncCollections(unittest.TestCase):
 
         refresh_koreader_collections.assert_called_once_with(
             device,
+            force=True,
         )
 
         error_dialog.assert_called_once_with(
@@ -3518,6 +3520,76 @@ class TestSyncCollections(unittest.TestCase):
             "KOReader Collections",
             "KOReader is not connected.",
             show=True,
+        )
+
+    def test_apply_grid_values_preserves_existing_collection_when_empty(self):
+        calls = []
+
+        class Database:
+            def __init__(self):
+                self.preferences = {}
+
+            def pref(
+                self,
+                key,
+            ):
+                return self.preferences.get(key)
+
+            def set_pref(
+                self,
+                key,
+                value,
+            ):
+                self.preferences[key] = value
+
+            def set_field(
+                self,
+                field,
+                values,
+                allow_case_change=False,
+            ):
+                calls.append(
+                    (
+                        field,
+                        values,
+                        allow_case_change,
+                    )
+                )
+
+        db = Database()
+
+        gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(
+                new_api=db,
+            ),
+        )
+
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = gui
+
+        plugin._apply_grid_values(
+            current_memberships={},
+            collections={"Ciencia"},
+        )
+
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "#koreader_collections",
+                    {},
+                    False,
+                ),
+            ],
+        )
+
+        self.assertEqual(
+            db.preferences,
+            {
+                "koreader_collections_empty": ["Ciencia"],
+            },
         )
 
 

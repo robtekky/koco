@@ -16,9 +16,10 @@ class FakeDevice:
 
 
 class FakeBook:
-    def __init__(self, uuid, lpath):
+    def __init__(self, uuid, lpath, path):
         self.uuid = uuid
         self.lpath = lpath
+        self.path = path
 
 
 class FakeNonKOReaderDevice:
@@ -74,10 +75,12 @@ class TestBuildDeviceBookIndex(unittest.TestCase):
         device.device_books = [
             FakeBook(
                 "uuid-1",
+                "book-one.epub",
                 "/mnt/us/koreader/books/book-one.epub",
             ),
             FakeBook(
                 "uuid-2",
+                "book-two.epub",
                 "/mnt/us/koreader/books/book-two.epub",
             ),
         ]
@@ -90,11 +93,13 @@ class TestBuildDeviceBookIndex(unittest.TestCase):
             result,
             {
                 "uuid-1": {
-                    "lpath": "/mnt/us/koreader/books/book-one.epub",
+                    "lpath": "book-one.epub",
+                    "path": "/mnt/us/koreader/books/book-one.epub",
                     "book": device.device_books[0],
                 },
                 "uuid-2": {
-                    "lpath": "/mnt/us/koreader/books/book-two.epub",
+                    "lpath": "book-two.epub",
+                    "path": "/mnt/us/koreader/books/book-two.epub",
                     "book": device.device_books[1],
                 },
             },
@@ -106,6 +111,7 @@ class TestBuildDeviceBookIndex(unittest.TestCase):
         device.device_books = [
             FakeBook(
                 None,
+                "book-one.epub",
                 "/mnt/us/koreader/books/book-one.epub",
             ),
         ]
@@ -126,6 +132,7 @@ class TestBuildDeviceBookIndex(unittest.TestCase):
             FakeBook(
                 "uuid-1",
                 None,
+                "/mnt/us/koreader/books/book-one.epub",
             ),
         ]
 

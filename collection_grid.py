@@ -357,10 +357,12 @@ class CollectionGridState:
         dict[int, set[str]],
         set[str],
         set[str],
+        set[str],
     ]:
         return (
             self.original_memberships(),
             self.current_memberships(),
+            self.collections,
             self.new_collections,
             self.removed_collections,
         )
