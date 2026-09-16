@@ -94,6 +94,8 @@ The plugin provides a Calibre-side interface for managing KOReader collections.
 
 It stores collection membership in a Calibre custom column and synchronizes that membership with KOReader when explicitly requested.
 
+In the collection grid, clicking a collection header selects that collection and moves its books to the top of the grid. Clicking the header again clears the selection and restores the original book order. The selected collection can also be removed explicitly with **Remove collection**.
+
 The synchronization covers:
 
 * Collection names and existence

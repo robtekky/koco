@@ -257,6 +257,85 @@ class TestCollectionGridDialog(unittest.TestCase):
             dialog.apply_button.enabled,
         )
 
+    def test_selecting_collection_sorts_matching_books_first(self):
+        books = [
+            GridBook(
+                book_id=1,
+                title="El Hobbit",
+                authors="J. R. R. Tolkien",
+                collections=frozenset({"Fantasía"}),
+            ),
+            GridBook(
+                book_id=2,
+                title="Fundación",
+                authors="Isaac Asimov",
+                collections=frozenset(),
+            ),
+            GridBook(
+                book_id=3,
+                title="Historia de Roma",
+                authors="Autor",
+                collections=frozenset({"Historia"}),
+            ),
+            GridBook(
+                book_id=4,
+                title="SPQR",
+                authors="Mary Beard",
+                collections=frozenset({"Historia"}),
+            ),
+        ]
+
+        dialog = CollectionGridDialog(
+            books,
+            self.collections,
+            set(),
+            self.apply_callback,
+        )
+
+        dialog._collection_selected(
+            "Historia",
+            True,
+        )
+
+        title_labels = [
+            item.widget()
+            for item in dialog.grid_layout.items
+            if getattr(item.widget(), "text_value", "") != "<b>Book</b>"
+            and getattr(item.widget(), "text_value", "").startswith("<b>")
+        ]
+
+        self.assertEqual(
+            [label.text_value for label in title_labels],
+            [
+                "<b>Historia de Roma</b><br>Autor",
+                "<b>SPQR</b><br>Mary Beard",
+                "<b>El Hobbit</b><br>J. R. R. Tolkien",
+                "<b>Fundación</b><br>Isaac Asimov",
+            ],
+        )
+
+        dialog._collection_selected(
+            "Historia",
+            False,
+        )
+
+        title_labels = [
+            item.widget()
+            for item in dialog.grid_layout.items
+            if getattr(item.widget(), "text_value", "") != "<b>Book</b>"
+            and getattr(item.widget(), "text_value", "").startswith("<b>")
+        ]
+
+        self.assertEqual(
+            [label.text_value for label in title_labels],
+            [
+                "<b>El Hobbit</b><br>J. R. R. Tolkien",
+                "<b>Fundación</b><br>Isaac Asimov",
+                "<b>Historia de Roma</b><br>Autor",
+                "<b>SPQR</b><br>Mary Beard",
+            ],
+        )
+
     def test_book_filter_resets_page_and_filters_grid(self):
         dialog = CollectionGridDialog(
             self.books,

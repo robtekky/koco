@@ -451,6 +451,12 @@ class CollectionGridDialog(QDialog):
         if self._selected_collection not in collections:
             self._selected_collection = None
 
+        if self._selected_collection is not None:
+            books = sorted(
+                books,
+                key=lambda book: self._selected_collection not in book.collections,
+            )
+
         book_page = self._get_page(
             books,
             self._current_book_page,
@@ -522,8 +528,8 @@ class CollectionGridDialog(QDialog):
                 True,
             )
 
-            button.setCheckable(
-                True,
+            button.setChecked(
+                collection_name == self._selected_collection,
             )
 
             button.setEnabled(
@@ -559,7 +565,7 @@ class CollectionGridDialog(QDialog):
             if self._selected_collection == collection_name:
                 self._selected_collection = None
 
-        self._update_remove_collection_button()
+        self._refresh_grid()
 
     def _update_remove_collection_button(self) -> None:
         self.remove_collection_button.setEnabled(

@@ -50,7 +50,17 @@ class CollectionGridState:
 
     @property
     def books(self) -> list[GridBook]:
-        return list(self._books.values())
+        return [
+            GridBook(
+                book_id=book.book_id,
+                title=book.title,
+                authors=book.authors,
+                collections=frozenset(
+                    self._memberships[book.book_id],
+                ),
+            )
+            for book in self._books.values()
+        ]
 
     @property
     def collections(self) -> set[str]:
