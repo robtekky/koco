@@ -5,7 +5,7 @@ from calibre.customize import InterfaceActionBase
 
 class KOReaderCollectionsPlugin(InterfaceActionBase):
     name = "KOReader Collections"
-    description = "Synchronize KOReader collections from Calibre"
+    description = "Synchronize KOReader collections with Calibre"
     supported_platforms: ClassVar[list[str]] = ["linux", "osx", "windows"]
     author = "Roberto V."
     version = (1, 0, 0)

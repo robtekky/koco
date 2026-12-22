@@ -1,10 +1,19 @@
 ![Calibre KOReader Collections](images/icon.png)
 
-# Calibre KOReader Collections
+# KoCo
+
+**Calibre KOReader Collections**
 
 **Synchronize your KOReader collections with Calibre.**
 
 Manage your KOReader collections from Calibre's book grid, while preserving KOReader's own collection metadata and unmanaged books.
+
+## Support
+
+KoCo is free and open-source software. If you find it useful, you can support its development and maintenance through Liberapay.
+
+[Support KoCo](https://liberapay.com/koco-calibre/)
+
 
 ```text
 
@@ -65,24 +74,21 @@ Manage your KOReader collections from Calibre's book grid, while preserving KORe
 
 ## Requirements
 
-* **Calibre** with support for the KOReader collection synchronization protocol.
+KoCo requires:
 
-  * The required `GET_COLLECTIONS` and `UPDATE_COLLECTIONS` opcodes have been merged upstream into Calibre's `master` branch.
-  * A stable Calibre release containing those changes may still be pending.
+- **calibre v9.15 or newer**, with support for the KOReader collection synchronization protocol.
+- **KOReader [minimum version TBD] or newer**, with support for the KOReader  collection synchronization protocol.
+- A wireless connection between calibre and KOReader.
 
-* **KOReader** with support for the same collection synchronization protocol.
+KOReader support is currently under upstream review and has not yet been merged.
 
-  * The KOReader-side implementation is currently under upstream review and may not yet be included in an official stable release.
-
-* The KOReader device must be connected to Calibre using Calibre's normal **wireless device connection mechanism**.
-
-* The KOReader side of the protocol is implemented in `calibre.koplugin`. No separate KOReader plugin is required.
+Older versions of calibre or KOReader do not support the protocol required by KoCo.
 
 ## Tested environment
 
 The plugin has been developed and tested primarily with:
 
-* Calibre 9.14
+* Calibre 9.15
 * Kindle 6th generation running KOReader
 * Linux development environment
 
@@ -1039,4 +1045,5 @@ Please avoid sharing your Calibre library or personal book metadata unless it is
 
 ## License
 
-See the repository license for the terms applicable to this project.
+KoCo is licensed under the MIT License.
+See [LICENSE](LICENSE) for the full license text.
