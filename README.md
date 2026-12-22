@@ -1047,3 +1047,9 @@ Please avoid sharing your Calibre library or personal book metadata unless it is
 
 KoCo is licensed under the MIT License.
 See [LICENSE](LICENSE) for the full license text.
+
+---
+
+<p align="center">
+  <img src="images/robtekkycorp.png" alt="RobtekkyCorp" width="220" />
+</p>
