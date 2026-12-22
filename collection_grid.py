@@ -1,6 +1,6 @@
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 
@@ -10,6 +10,12 @@ class GridBook:
     title: str
     authors: str
     collections: frozenset[str]
+    _normalized_title: str = field(init=False, repr=False, compare=False)
+    _normalized_authors: str = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_normalized_title", _normalize(self.title))
+        object.__setattr__(self, "_normalized_authors", _normalize(self.authors))
 
 
 class CollectionGridState:
@@ -48,19 +54,23 @@ class CollectionGridState:
 
         self._removed_collections: set[str] = set()
 
+        self._cached_books: list[GridBook] | None = None
+
     @property
     def books(self) -> list[GridBook]:
-        return [
-            GridBook(
-                book_id=book.book_id,
-                title=book.title,
-                authors=book.authors,
-                collections=frozenset(
-                    self._memberships[book.book_id],
-                ),
-            )
-            for book in self._books.values()
-        ]
+        if self._cached_books is None:
+            self._cached_books = [
+                GridBook(
+                    book_id=book.book_id,
+                    title=book.title,
+                    authors=book.authors,
+                    collections=frozenset(
+                        self._memberships[book.book_id],
+                    ),
+                )
+                for book in self._books.values()
+            ]
+        return list(self._cached_books)
 
     @property
     def collections(self) -> set[str]:
@@ -77,6 +87,14 @@ class CollectionGridState:
     @property
     def excluded_collections(self) -> set[str]:
         return set(self._excluded_collections)
+
+    @property
+    def book_count(self) -> int:
+        return len(self._books)
+
+    @property
+    def collection_count(self) -> int:
+        return len(self._collections)
 
     def add_collection(
         self,
@@ -171,6 +189,8 @@ class CollectionGridState:
                 collection_name,
             )
 
+        self._cached_books = None
+
     def is_member(
         self,
         book_id: int,
@@ -220,6 +240,8 @@ class CollectionGridState:
             memberships.add(collection_name)
         else:
             memberships.discard(collection_name)
+
+        self._cached_books = None
 
     def toggle_membership(
         self,
@@ -330,23 +352,7 @@ class CollectionGridState:
 
         self._new_collections.clear()
         self._removed_collections.clear()
-
-    def build_calibre_values(self) -> dict[int, tuple[str, ...]]:
-        """
-        Build values suitable for db.set_field().
-
-        Only books whose memberships changed are returned.
-        """
-
-        return {
-            book_id: tuple(
-                sorted(
-                    memberships,
-                    key=str.casefold,
-                ),
-            )
-            for book_id, memberships in self.pending_memberships().items()
-        }
+        self._cached_books = None
 
     def original_memberships(self) -> dict[int, frozenset[str]]:
         return {
@@ -400,6 +406,8 @@ def _normalize(text: str) -> str:
 def fuzzy_score(
     query: str,
     text: str,
+    *,
+    normalized_text: str | None = None,
 ) -> float:
     """
     Return a fuzzy-match score between 0.0 and 1.0.
@@ -413,21 +421,21 @@ def fuzzy_score(
     if not normalized_query:
         return 1.0
 
-    normalized_text = _normalize(text)
+    target = _normalize(text) if normalized_text is None else normalized_text
 
-    if not normalized_text:
+    if not target:
         return 0.0
 
-    if normalized_query == normalized_text:
+    if normalized_query == target:
         return 1.0
 
-    if normalized_text.startswith(normalized_query):
+    if target.startswith(normalized_query):
         return 0.95
 
-    if normalized_query in normalized_text:
+    if normalized_query in target:
         return 0.90
 
-    words = normalized_text.split()
+    words = target.split()
 
     if any(word.startswith(normalized_query) for word in words):
         return 0.85
@@ -435,7 +443,7 @@ def fuzzy_score(
     fuzzy_ratio = SequenceMatcher(
         None,
         normalized_query,
-        normalized_text,
+        target,
     ).ratio()
 
     if len(normalized_query) <= 4:
@@ -458,11 +466,13 @@ def book_search_score(
     title_score = fuzzy_score(
         query,
         book.title,
+        normalized_text=book._normalized_title,
     )
 
     author_score = fuzzy_score(
         query,
         book.authors,
+        normalized_text=book._normalized_authors,
     )
 
     return max(

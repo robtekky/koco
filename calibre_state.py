@@ -3,11 +3,48 @@ import re
 
 from .models import CalibreBook
 
+_DEVICE_BOOK_ID_RE = re.compile(r"\((\d+)\)(?:\.[^.]+)?$")
+
 COLLECTION_COLUMN_LABEL = "koreader_collections"
+COLLECTION_COLUMN_KEY = f"#{COLLECTION_COLUMN_LABEL}"
 COLLECTION_COLUMN_PREF = "koreader_collections_column"
 EMPTY_COLLECTIONS_PREF = "koreader_collections_empty"
 
-_DEVICE_BOOK_ID_RE = re.compile(r"\((\d+)\)(?:\.[^.]+)?$")
+
+def _read_uuids_map(db, book_ids: list[int]) -> dict[int, str]:
+    all_field_for = getattr(db, "all_field_for", None)
+    if callable(all_field_for):
+        raw_uuids = all_field_for("uuid", book_ids)
+        if isinstance(raw_uuids, dict):
+            return {book_id: str(uuid) for book_id, uuid in raw_uuids.items() if uuid}
+
+    uuids: dict[int, str] = {}
+    for book_id in book_ids:
+        metadata = db.get_metadata(
+            book_id,
+            get_cover=False,
+            get_user_categories=False,
+            cover_as_data=False,
+        )
+        if metadata.uuid:
+            uuids[book_id] = str(metadata.uuid)
+    return uuids
+
+
+def _read_collections_map(
+    db, book_ids: list[int], has_column: bool
+) -> dict[int, object]:
+    if not has_column:
+        return {}
+    all_field_for = getattr(db, "all_field_for", None)
+    if callable(all_field_for):
+        raw_cols = all_field_for(COLLECTION_COLUMN_KEY, book_ids)
+        if isinstance(raw_cols, dict):
+            return raw_cols
+    return {
+        book_id: db.field_for(COLLECTION_COLUMN_KEY, book_id, default_value=())
+        for book_id in book_ids
+    }
 
 
 def build_calibre_state(
@@ -20,29 +57,22 @@ def build_calibre_state(
     books: dict[int, CalibreBook] = {}
     collections: dict[str, set[int]] = {}
 
-    has_collection_column_var = "#koreader_collections" in db.field_metadata
+    book_ids = list(db.all_book_ids())
+    has_collection_column_var = COLLECTION_COLUMN_KEY in db.field_metadata
 
-    for book_id in db.all_book_ids():
-        metadata = db.get_metadata(
-            book_id,
-            get_cover=False,
-            get_user_categories=False,
-            cover_as_data=False,
-        )
+    uuids_by_id = _read_uuids_map(db, book_ids)
+    raw_collections_by_id = _read_collections_map(
+        db,
+        book_ids,
+        has_collection_column_var,
+    )
 
-        uuid = metadata.uuid
-
+    for book_id in book_ids:
+        uuid = uuids_by_id.get(book_id)
         if not uuid:
             continue
 
-        if has_collection_column_var:
-            value = db.field_for(
-                "#koreader_collections",
-                book_id,
-                default_value=(),
-            )
-        else:
-            value = ()
+        value = raw_collections_by_id.get(book_id, ())
 
         if value is None:
             value = ()
@@ -58,7 +88,7 @@ def build_calibre_state(
 
         books[book_id] = {
             "id": book_id,
-            "uuid": str(uuid),
+            "uuid": uuid,
             "collections": book_collections,
         }
 
@@ -80,7 +110,7 @@ def build_calibre_state(
 def has_collection_column(
     db,
 ) -> bool:
-    return "#koreader_collections" in db.field_metadata
+    return COLLECTION_COLUMN_KEY in db.field_metadata
 
 
 def is_collection_column_owned(
@@ -112,7 +142,6 @@ def create_collection_column(
 def build_calibre_collections_from_koreader(
     koreader_collections: dict[str, set[str]],
     calibre_books: dict[int, CalibreBook],
-    db,
 ) -> dict[str, set[int]]:
     """
     Convert the KOReader collection state into Calibre collection state.
@@ -125,8 +154,6 @@ def build_calibre_collections_from_koreader(
     reconstructed or modified here; it remains available to the caller for
     subsequent device updates.
     """
-    _ = db
-
     result: dict[str, set[int]] = {
         collection_name: set() for collection_name in koreader_collections
     }

@@ -3,6 +3,7 @@ from calibre.gui2.actions import InterfaceAction
 from calibre.gui2.device import device_signals
 
 from .calibre_state import (
+    COLLECTION_COLUMN_KEY,
     build_calibre_collections_from_koreader,
     build_calibre_state,
     create_collection_column,
@@ -203,7 +204,6 @@ class KOReaderCollections(InterfaceAction):
         new_base = build_calibre_collections_from_koreader(
             koreader_collections,
             calibre_books,
-            db,
         )
 
         excluded_collections = set(
@@ -272,7 +272,7 @@ class KOReaderCollections(InterfaceAction):
         }
 
         db.set_field(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             values,
             allow_case_change=False,
         )
@@ -347,97 +347,122 @@ class KOReaderCollections(InterfaceAction):
             )
 
     def open_collection_grid(self) -> None:
-        db = self.gui.current_db.new_api
-
-        calibre_collections, calibre_books = build_calibre_state(
-            db,
-        )
-
-        excluded_collections = set(
-            get_excluded_collections(),
-        )
-
         device = get_koreader_device(
             self.gui.device_manager.connected_device,
         )
 
         if device is None:
-            raise RuntimeError("KOReader is not connected.")
+            error_dialog(
+                self.gui,
+                "KOReader Collections",
+                "KOReader is not connected.",
+                show=True,
+            )
+            return
 
-        device_books = build_device_book_index(
-            device,
-        )
+        try:
+            db = self.gui.current_db.new_api
 
-        koreader_memberships = self._build_grid_memberships(
-            calibre_collections,
-            calibre_books,
-            device_books,
-        )
+            if not self._ensure_collection_column(db):
+                return
 
-        books: list[GridBook] = []
-
-        for book_id in calibre_books:
-            metadata = db.get_metadata(
-                book_id,
-                get_cover=False,
-                get_user_categories=False,
-                cover_as_data=False,
+            calibre_collections, calibre_books = build_calibre_state(
+                db,
             )
 
-            authors = getattr(
-                metadata,
-                "authors",
-                "",
+            excluded_collections = set(
+                get_excluded_collections(),
             )
 
-            if isinstance(authors, (tuple, list)):
-                author_text = ", ".join(str(author) for author in authors)
+            device_books = build_device_book_index(
+                device,
+            )
+
+            koreader_memberships = self._build_grid_memberships(
+                calibre_collections,
+                calibre_books,
+                device_books,
+            )
+
+            book_ids = list(calibre_books)
+
+            all_field_for = getattr(db, "all_field_for", None)
+            raw_titles = (
+                all_field_for("title", book_ids) if callable(all_field_for) else None
+            )
+            raw_authors = (
+                all_field_for("authors", book_ids) if callable(all_field_for) else None
+            )
+
+            if isinstance(raw_titles, dict) and isinstance(raw_authors, dict):
+                titles_by_id = raw_titles
+                authors_by_id = raw_authors
             else:
-                author_text = str(authors)
+                titles_by_id = {}
+                authors_by_id = {}
+                for book_id in book_ids:
+                    metadata = db.get_metadata(
+                        book_id,
+                        get_cover=False,
+                        get_user_categories=False,
+                        cover_as_data=False,
+                    )
+                    titles_by_id[book_id] = getattr(metadata, "title", "")
+                    authors_by_id[book_id] = getattr(metadata, "authors", "")
 
-            title = str(
-                getattr(
-                    metadata,
-                    "title",
-                    "",
-                )
-            )
+            books: list[GridBook] = []
 
-            books.append(
-                GridBook(
-                    book_id=book_id,
-                    title=title,
-                    authors=author_text,
-                    collections=frozenset(
-                        koreader_memberships.get(
-                            book_id,
-                            set(),
+            for book_id in book_ids:
+                authors = authors_by_id.get(book_id, "")
+                if isinstance(authors, (tuple, list)):
+                    author_text = ", ".join(str(author) for author in authors)
+                else:
+                    author_text = str(authors)
+
+                title = str(titles_by_id.get(book_id, ""))
+
+                books.append(
+                    GridBook(
+                        book_id=book_id,
+                        title=title,
+                        authors=author_text,
+                        collections=frozenset(
+                            koreader_memberships.get(
+                                book_id,
+                                set(),
+                            ),
                         ),
-                    ),
+                    )
                 )
+
+            def apply_grid_changes(
+                _original_memberships: dict[int, frozenset[str]],
+                current_memberships: dict[int, set[str]],
+                collections: set[str],
+                _new_collections: set[str],
+                _removed_collections: set[str],
+            ) -> None:
+                self._apply_grid_values(
+                    current_memberships,
+                    collections,
+                )
+
+            dialog = CollectionGridDialog(
+                books,
+                set(calibre_collections),
+                excluded_collections,
+                apply_grid_changes,
+                parent=self.gui,
             )
 
-        def apply_grid_changes(
-            _original_memberships: dict[int, frozenset[str]],
-            current_memberships: dict[int, set[str]],
-            collections: set[str],
-            _new_collections: set[str],
-            _removed_collections: set[str],
-        ) -> None:
-            self._apply_grid_values(
-                current_memberships,
-                collections,
+            dialog.exec()
+        except Exception as e:  # noqa: BLE001
+            error_dialog(
+                self.gui,
+                "KOReader Collections",
+                (f"Could not open KOReader collections.\n\n{type(e).__name__}: {e}"),
+                show=True,
             )
-
-        dialog = CollectionGridDialog(
-            books,
-            set(calibre_collections),
-            excluded_collections,
-            apply_grid_changes,
-            parent=self.gui,
-        )
-
-        dialog.exec()
 
     def _apply_grid_values(
         self,
@@ -464,7 +489,7 @@ class KOReaderCollections(InterfaceAction):
             )
 
         db.set_field(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             values,
             allow_case_change=False,
         )

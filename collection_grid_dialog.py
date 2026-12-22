@@ -1,3 +1,4 @@
+import html
 from collections.abc import Callable
 
 from qt.core import (
@@ -18,6 +19,8 @@ from .collection_grid import (
     GridBook,
     filter_books,
     filter_collections,
+    page_count,
+    page_items,
 )
 
 
@@ -77,6 +80,9 @@ class CollectionGridDialog(QDialog):
 
         self._book_page_label = QLabel()
         self._collection_page_label = QLabel()
+
+        self._filtered_books: list[GridBook] = []
+        self._filtered_collections: list[str] = []
 
         self._build_ui()
         self._refresh_grid()
@@ -375,7 +381,7 @@ class CollectionGridDialog(QDialog):
             return
 
         try:
-            self.state.add_collection(
+            added_name = self.state.add_collection(
                 collection_name,
             )
         except ValueError as error:
@@ -387,7 +393,23 @@ class CollectionGridDialog(QDialog):
 
             return
 
-        self._current_collection_page = 0
+        if self._collection_query:
+            self._collection_query = ""
+            if hasattr(self.collection_filter, "blockSignals"):
+                self.collection_filter.blockSignals(True)
+                self.collection_filter.setText("")
+                self.collection_filter.blockSignals(False)
+            else:
+                self.collection_filter.setText("")
+
+        sorted_collections = filter_collections(
+            list(self.state.collections),
+            "",
+        )
+
+        idx = sorted_collections.index(added_name)
+        self._current_collection_page = idx // self._collections_per_page
+
         self._refresh_grid()
 
     def _remove_collection(self) -> None:
@@ -431,11 +453,11 @@ class CollectionGridDialog(QDialog):
         self._clear_grid()
 
         self.books_count_label.setText(
-            f"Books ({len(self.state.books)})",
+            f"Books ({self.state.book_count})",
         )
 
         self.collections_count_label.setText(
-            f"Collections ({len(self.state.collections)})",
+            f"Collections ({self.state.collection_count})",
         )
 
         books = filter_books(
@@ -457,13 +479,30 @@ class CollectionGridDialog(QDialog):
                 key=lambda book: self._selected_collection not in book.collections,
             )
 
-        book_page = self._get_page(
+        self._filtered_books = books
+        self._filtered_collections = collections
+
+        total_book_pages = page_count(len(books), self._books_per_page)
+        if total_book_pages == 0:
+            self._current_book_page = 0
+        elif self._current_book_page >= total_book_pages:
+            self._current_book_page = total_book_pages - 1
+
+        total_collection_pages = page_count(
+            len(collections), self._collections_per_page
+        )
+        if total_collection_pages == 0:
+            self._current_collection_page = 0
+        elif self._current_collection_page >= total_collection_pages:
+            self._current_collection_page = total_collection_pages - 1
+
+        book_page = page_items(
             books,
             self._current_book_page,
             self._books_per_page,
         )
 
-        collection_page = self._get_page(
+        collection_page = page_items(
             collections,
             self._current_collection_page,
             self._collections_per_page,
@@ -495,17 +534,6 @@ class CollectionGridDialog(QDialog):
             if widget is not None:
                 widget.deleteLater()
 
-    @staticmethod
-    def _get_page(
-        items,
-        page: int,
-        page_size: int,
-    ):
-        start = page * page_size
-        end = start + page_size
-
-        return items[start:end]
-
     def _draw_headers(
         self,
         collections: list[str],
@@ -521,7 +549,7 @@ class CollectionGridDialog(QDialog):
             start=1,
         ):
             button = QPushButton(
-                collection_name,
+                collection_name.replace("&", "&&"),
             )
 
             button.setCheckable(
@@ -582,7 +610,7 @@ class CollectionGridDialog(QDialog):
             start=1,
         ):
             title_label = QLabel(
-                f"<b>{book.title}</b><br>{book.authors}",
+                f"<b>{html.escape(book.title)}</b><br>{html.escape(book.authors)}",
             )
 
             title_label.setWordWrap(
@@ -665,115 +693,84 @@ class CollectionGridDialog(QDialog):
     # Pagination
     # ========================================================================
 
-    def _previous_book_page(self) -> None:
-        books = filter_books(
-            self.state.books,
-            self._book_query,
-        )
+    @staticmethod
+    def _step_page(
+        current_page: int,
+        total_pages: int,
+        delta: int,
+    ) -> int:
+        if total_pages <= 0:
+            return current_page
 
-        page_count = self._page_count(
-            len(books),
+        return (current_page + delta) % total_pages
+
+    def _change_book_page(self, delta: int) -> None:
+        total_pages = page_count(
+            len(self._filtered_books),
             self._books_per_page,
         )
 
-        if page_count == 0:
+        if total_pages == 0:
             return
 
-        if self._current_book_page == 0:
-            self._current_book_page = page_count - 1
-        else:
-            self._current_book_page -= 1
+        self._current_book_page = self._step_page(
+            self._current_book_page,
+            total_pages,
+            delta,
+        )
 
         self._refresh_grid()
+
+    def _change_collection_page(self, delta: int) -> None:
+        total_pages = page_count(
+            len(self._filtered_collections),
+            self._collections_per_page,
+        )
+
+        if total_pages == 0:
+            return
+
+        self._current_collection_page = self._step_page(
+            self._current_collection_page,
+            total_pages,
+            delta,
+        )
+
+        self._refresh_grid()
+
+    def _previous_book_page(self) -> None:
+        self._change_book_page(-1)
 
     def _next_book_page(self) -> None:
-        books = filter_books(
-            self.state.books,
-            self._book_query,
-        )
-
-        page_count = self._page_count(
-            len(books),
-            self._books_per_page,
-        )
-
-        if page_count == 0:
-            return
-
-        if self._current_book_page == page_count - 1:
-            self._current_book_page = 0
-        else:
-            self._current_book_page += 1
-
-        self._refresh_grid()
+        self._change_book_page(1)
 
     def _previous_collection_page(self) -> None:
-        collections = filter_collections(
-            list(self.state.collections),
-            self._collection_query,
-        )
-
-        page_count = self._page_count(
-            len(collections),
-            self._collections_per_page,
-        )
-
-        if page_count == 0:
-            return
-
-        if self._current_collection_page == 0:
-            self._current_collection_page = page_count - 1
-        else:
-            self._current_collection_page -= 1
-
-        self._refresh_grid()
+        self._change_collection_page(-1)
 
     def _next_collection_page(self) -> None:
-        collections = filter_collections(
-            list(self.state.collections),
-            self._collection_query,
-        )
-
-        page_count = self._page_count(
-            len(collections),
-            self._collections_per_page,
-        )
-
-        if page_count == 0:
-            return
-
-        if self._current_collection_page == page_count - 1:
-            self._current_collection_page = 0
-        else:
-            self._current_collection_page += 1
-
-        self._refresh_grid()
+        self._change_collection_page(1)
 
     def _update_navigation(
         self,
         book_count: int,
         collection_count: int,
     ) -> None:
-        book_pages = self._page_count(
+        book_pages = page_count(
             book_count,
             self._books_per_page,
         )
 
-        collection_pages = self._page_count(
+        collection_pages = page_count(
             collection_count,
             self._collections_per_page,
         )
 
-        self._previous_book_page_enabled = book_pages > 1
-
-        self._next_book_page_enabled = book_pages > 1
-
         self.previous_books_button.setEnabled(
-            self._previous_book_page_enabled,
+            book_pages > 1,
         )
 
         self.next_books_button.setEnabled(
-            self._next_book_page_enabled,
+            book_pages > 1,
         )
 
         self.previous_collections_button.setEnabled(
@@ -799,24 +796,14 @@ class CollectionGridDialog(QDialog):
         )
 
     @staticmethod
-    def _page_count(
-        item_count: int,
-        page_size: int,
-    ) -> int:
-        if item_count == 0:
-            return 0
-
-        return (item_count + page_size - 1) // page_size
-
-    @staticmethod
     def _page_text(
         current_page: int,
-        page_count: int,
+        page_count_in: int,
     ) -> str:
-        if page_count == 0:
+        if page_count_in == 0:
             return "0 / 0"
 
-        return f"{current_page + 1} / {page_count}"
+        return f"{current_page + 1} / {page_count_in}"
 
     # ========================================================================
     # Apply / Cancel

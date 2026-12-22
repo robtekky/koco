@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from calibre_plugins.koreader_collections.calibre_state import (
+    COLLECTION_COLUMN_KEY,
     build_calibre_collections_from_koreader,
     build_calibre_state,
     create_collection_column,
@@ -16,7 +17,7 @@ class FakeDB:
     def __init__(self, books, has_column=True, formats=None):
         self.books = books
         self.formats = formats or {}
-        self.field_metadata = {"#koreader_collections": {}} if has_column else {}
+        self.field_metadata = {COLLECTION_COLUMN_KEY: {}} if has_column else {}
         self.created_columns = []
         self.set_field_calls = []
         self.prefs = {}
@@ -403,6 +404,30 @@ class TestBuildCalibreState(unittest.TestCase):
             {},
         )
 
+    def test_uses_batch_all_field_for_when_available(self):
+        db = FakeDB(
+            {
+                1: {
+                    "uuid": "uuid-1",
+                    "collections": ("Fantasía", "Historia"),
+                },
+            }
+        )
+        db.all_field_for = lambda field, _ids: {
+            1: "uuid-1" if field == "uuid" else ("Fantasía", "Historia")
+        }
+
+        collections, books = build_calibre_state(db)
+
+        self.assertEqual(
+            collections,
+            {
+                "Fantasía": {1},
+                "Historia": {1},
+            },
+        )
+        self.assertEqual(books[1]["uuid"], "uuid-1")
+
 
 class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
     def test_resolves_koreader_memberships_to_calibre_book_ids(self):
@@ -425,7 +450,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -441,7 +465,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 "Empty": set(),
             },
             {},
-            FakeDB({}),
         )
 
         self.assertEqual(
@@ -459,7 +482,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             {},
-            FakeDB({}),
         )
 
         self.assertEqual(
@@ -485,7 +507,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -517,7 +538,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -546,7 +566,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -572,7 +591,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -600,7 +618,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -628,7 +645,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(
@@ -653,7 +669,6 @@ class TestBuildCalibreCollectionsFromKoreader(unittest.TestCase):
                 },
             },
             calibre_books,
-            FakeDB(calibre_books),
         )
 
         self.assertEqual(

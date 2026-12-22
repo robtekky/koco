@@ -3,6 +3,10 @@ import types
 import unittest
 from unittest.mock import patch
 
+from calibre_plugins.koreader_collections.calibre_state import (
+    COLLECTION_COLUMN_KEY,
+)
+
 
 def _install_calibre_stubs():
     calibre = types.ModuleType("calibre")
@@ -199,6 +203,10 @@ from calibre_plugins.koreader_collections.action import KOReaderCollections
 
 class TestSyncCollections(unittest.TestCase):
     @patch(
+        "calibre_plugins.koreader_collections.action.KOReaderCollections._ensure_collection_column",
+        return_value=True,
+    )
+    @patch(
         "calibre_plugins.koreader_collections.action.build_device_book_index",
         return_value={
             "uuid-1": {
@@ -244,6 +252,7 @@ class TestSyncCollections(unittest.TestCase):
         collection_grid_dialog,
         get_koreader_device,
         build_device_book_index,
+        ensure_collection_column,
     ):
         class Metadata:
             title = "El Hobbit"
@@ -411,7 +420,7 @@ class TestSyncCollections(unittest.TestCase):
             calls,
             [
                 (
-                    "#koreader_collections",
+                    COLLECTION_COLUMN_KEY,
                     expected_values,
                     False,
                 ),
@@ -481,7 +490,7 @@ class TestSyncCollections(unittest.TestCase):
             calls,
             [
                 (
-                    "#koreader_collections",
+                    COLLECTION_COLUMN_KEY,
                     {},
                     False,
                 ),
@@ -556,7 +565,7 @@ class TestSyncCollections(unittest.TestCase):
             calls,
             [
                 (
-                    "#koreader_collections",
+                    COLLECTION_COLUMN_KEY,
                     {},
                     False,
                 ),
@@ -638,7 +647,7 @@ class TestSyncCollections(unittest.TestCase):
             calls,
             [
                 (
-                    "#koreader_collections",
+                    COLLECTION_COLUMN_KEY,
                     {
                         1: ("Historia",),
                     },
@@ -1009,11 +1018,10 @@ class TestSyncCollections(unittest.TestCase):
         build_calibre_collections_from_koreader.assert_called_once_with(
             koreader_collections,
             build_calibre_state.return_value[1],
-            db,
         )
 
         db.set_field.assert_called_once_with(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             {
                 1: ("Fantasía",),
             },
@@ -1108,11 +1116,10 @@ class TestSyncCollections(unittest.TestCase):
         build_calibre_collections_from_koreader.assert_called_once_with(
             koreader_collections,
             {},
-            db,
         )
 
         db.set_field.assert_called_once_with(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             {},
             allow_case_change=False,
         )
@@ -2001,11 +2008,10 @@ class TestSyncCollections(unittest.TestCase):
         build_calibre_collections_from_koreader.assert_called_once_with(
             koreader_collections,
             calibre_books,
-            db,
         )
 
         db.set_field.assert_called_once_with(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             {
                 1: ("Fantasía",),
             },
@@ -2205,7 +2211,7 @@ class TestSyncCollections(unittest.TestCase):
         }
 
         db.set_field.assert_called_once_with(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             expected_values,
             allow_case_change=False,
         )
@@ -2391,7 +2397,7 @@ class TestSyncCollections(unittest.TestCase):
         }
 
         db.set_field.assert_called_once_with(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             expected_values,
             allow_case_change=False,
         )
@@ -2591,7 +2597,7 @@ class TestSyncCollections(unittest.TestCase):
         }
 
         db.set_field.assert_called_once_with(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             expected_values,
             allow_case_change=False,
         )
@@ -2709,7 +2715,7 @@ class TestSyncCollections(unittest.TestCase):
             plugin._refresh_koreader_collections(device)
 
         db.set_field.assert_called_once_with(
-            "#koreader_collections",
+            COLLECTION_COLUMN_KEY,
             {
                 1: ("Fantasía",),
                 2: (),
@@ -3197,45 +3203,71 @@ class TestSyncCollections(unittest.TestCase):
         del action_module.get_icons
 
     @patch(
-        "calibre_plugins.koreader_collections.action.build_calibre_state",
-        return_value=({}, {}),
+        "calibre_plugins.koreader_collections.action.error_dialog",
     )
     @patch(
         "calibre_plugins.koreader_collections.action.get_koreader_device",
         return_value=None,
     )
-    def test_open_collection_grid_without_device_raises(
+    def test_open_collection_grid_without_device_shows_error(
         self,
         get_koreader_device,
-        build_calibre_state,
+        error_dialog,
     ):
-        db = unittest.mock.Mock()
-
         plugin = KOReaderCollections.__new__(
             KOReaderCollections,
         )
-
-        plugin.gui = types.SimpleNamespace(
-            current_db=types.SimpleNamespace(
-                new_api=db,
-            ),
+        gui = types.SimpleNamespace(
             device_manager=types.SimpleNamespace(
-                connected_device=object(),
+                connected_device=None,
             ),
         )
+        plugin.gui = gui
 
-        with self.assertRaisesRegex(
-            RuntimeError,
+        plugin.open_collection_grid()
+
+        get_koreader_device.assert_called_once_with(None)
+        error_dialog.assert_called_once_with(
+            gui,
+            "KOReader Collections",
             "KOReader is not connected.",
-        ):
-            plugin.open_collection_grid()
-
-        build_calibre_state.assert_called_once_with(db)
-
-        get_koreader_device.assert_called_once_with(
-            plugin.gui.device_manager.connected_device,
+            show=True,
         )
 
+    @patch(
+        "calibre_plugins.koreader_collections.action.CollectionGridDialog",
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.KOReaderCollections._ensure_collection_column",
+        return_value=False,
+    )
+    @patch(
+        "calibre_plugins.koreader_collections.action.get_koreader_device",
+        return_value=object(),
+    )
+    def test_open_collection_grid_aborts_when_column_invalid(
+        self,
+        get_koreader_device,
+        ensure_collection_column,
+        collection_grid_dialog,
+    ):
+        plugin = KOReaderCollections.__new__(
+            KOReaderCollections,
+        )
+        plugin.gui = types.SimpleNamespace(
+            current_db=types.SimpleNamespace(new_api=object()),
+            device_manager=types.SimpleNamespace(connected_device=object()),
+        )
+
+        plugin.open_collection_grid()
+
+        ensure_collection_column.assert_called_once()
+        collection_grid_dialog.assert_not_called()
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.KOReaderCollections._ensure_collection_column",
+        return_value=True,
+    )
     @patch(
         "calibre_plugins.koreader_collections.action.CollectionGridDialog",
     )
@@ -3254,6 +3286,7 @@ class TestSyncCollections(unittest.TestCase):
         get_koreader_device,
         build_device_book_index,
         collection_grid_dialog,
+        ensure_collection_column,
     ):
         db = unittest.mock.Mock()
         device = object()
@@ -3578,7 +3611,7 @@ class TestSyncCollections(unittest.TestCase):
             calls,
             [
                 (
-                    "#koreader_collections",
+                    COLLECTION_COLUMN_KEY,
                     {},
                     False,
                 ),

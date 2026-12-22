@@ -658,26 +658,6 @@ class TestCollectionGridState(unittest.TestCase):
             },
         )
 
-    def test_build_calibre_values_returns_sorted_tuples(self):
-        self.state.set_membership(
-            1,
-            "Historia",
-            True,
-        )
-
-        self.state.set_membership(
-            1,
-            "Fantasía",
-            False,
-        )
-
-        self.assertEqual(
-            self.state.build_calibre_values(),
-            {
-                1: ("Historia",),
-            },
-        )
-
     def test_cancel_discards_membership_changes(self):
         self.state.set_membership(
             2,

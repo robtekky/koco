@@ -146,6 +146,10 @@ def _install_qt_stubs():
             self.widget = widget
 
     class QMessageBox:
+        Yes = 16384
+        No = 65536
+        question_response = Yes
+
         @classmethod
         def warning(cls, *args):
             pass
@@ -153,6 +157,10 @@ def _install_qt_stubs():
         @classmethod
         def critical(cls, *args):
             pass
+
+        @classmethod
+        def question(cls, *args):
+            return cls.question_response
 
     class QInputDialog:
         response = ("", False)
@@ -647,6 +655,172 @@ class TestCollectionGridDialog(unittest.TestCase):
         self.assertTrue(
             all(button.enabled for button in historia_buttons),
         )
+
+    def test_book_pagination_cycles_forward_and_backward(self):
+        many_books = [
+            GridBook(
+                book_id=i,
+                title=f"Book {i:02d}",
+                authors="Author",
+                collections=frozenset(),
+            )
+            for i in range(1, 26)
+        ]
+
+        dialog = CollectionGridDialog(
+            many_books,
+            self.collections,
+            set(),
+            self.apply_callback,
+        )
+
+        # 25 books with page_size=10 -> 3 pages
+        self.assertEqual(dialog._book_page_label.text(), "1 / 3")
+
+        dialog._next_book_page()
+        self.assertEqual(dialog._current_book_page, 1)
+        self.assertEqual(dialog._book_page_label.text(), "2 / 3")
+
+        dialog._next_book_page()
+        self.assertEqual(dialog._current_book_page, 2)
+        self.assertEqual(dialog._book_page_label.text(), "3 / 3")
+
+        # Wrap around from last page to first
+        dialog._next_book_page()
+        self.assertEqual(dialog._current_book_page, 0)
+        self.assertEqual(dialog._book_page_label.text(), "1 / 3")
+
+        # Wrap around backward from first page to last
+        dialog._previous_book_page()
+        self.assertEqual(dialog._current_book_page, 2)
+        self.assertEqual(dialog._book_page_label.text(), "3 / 3")
+
+        dialog._previous_book_page()
+        self.assertEqual(dialog._current_book_page, 1)
+        self.assertEqual(dialog._book_page_label.text(), "2 / 3")
+
+    def test_collection_pagination_cycles_forward_and_backward(self):
+        many_collections = {f"Collection {i:02d}" for i in range(1, 14)}
+
+        dialog = CollectionGridDialog(
+            self.books,
+            many_collections,
+            set(),
+            self.apply_callback,
+        )
+
+        # 13 collections with page_size=6 -> 3 pages
+        self.assertEqual(dialog._collection_page_label.text(), "1 / 3")
+
+        dialog._next_collection_page()
+        self.assertEqual(dialog._current_collection_page, 1)
+        self.assertEqual(dialog._collection_page_label.text(), "2 / 3")
+
+        dialog._next_collection_page()
+        self.assertEqual(dialog._current_collection_page, 2)
+        self.assertEqual(dialog._collection_page_label.text(), "3 / 3")
+
+        # Wrap around forward
+        dialog._next_collection_page()
+        self.assertEqual(dialog._current_collection_page, 0)
+
+        # Wrap around backward
+        dialog._previous_collection_page()
+        self.assertEqual(dialog._current_collection_page, 2)
+
+        dialog._previous_collection_page()
+        self.assertEqual(dialog._current_collection_page, 1)
+
+    def test_pagination_with_no_matching_items_is_noop(self):
+        dialog = CollectionGridDialog(
+            self.books,
+            self.collections,
+            set(),
+            self.apply_callback,
+        )
+
+        dialog.book_filter.setText("nonexistent-book-xyz")
+        dialog.collection_filter.setText("nonexistent-collection-xyz")
+
+        self.assertEqual(dialog._book_page_label.text(), "0 / 0")
+        self.assertEqual(dialog._collection_page_label.text(), "0 / 0")
+
+        dialog._next_book_page()
+        dialog._previous_book_page()
+        dialog._next_collection_page()
+        dialog._previous_collection_page()
+
+        self.assertEqual(dialog._current_book_page, 0)
+        self.assertEqual(dialog._current_collection_page, 0)
+
+    def test_remove_selected_collection_when_confirmed(self):
+        dialog = CollectionGridDialog(
+            self.books,
+            self.collections,
+            set(),
+            self.apply_callback,
+        )
+
+        dialog._collection_selected("Historia", True)
+        self.assertTrue(dialog.remove_collection_button.enabled)
+
+        with patch(
+            "calibre_plugins.koreader_collections.collection_grid_dialog.QMessageBox.question",
+            return_value=16384,
+        ):
+            dialog._remove_collection()
+
+        self.assertNotIn("Historia", dialog.state.collections)
+        self.assertIsNone(dialog._selected_collection)
+        self.assertFalse(dialog.remove_collection_button.enabled)
+
+    def test_create_collection_jumps_to_page_with_new_collection(self):
+        many_collections = {f"Collection {i:02d}" for i in range(1, 8)}
+
+        with patch(
+            "qt.core.QInputDialog.getText",
+            return_value=(
+                "Zzz Nueva",
+                True,
+            ),
+        ):
+            dialog = CollectionGridDialog(
+                self.books,
+                many_collections,
+                set(),
+                self.apply_callback,
+            )
+
+            dialog.collection_filter.setText("Collection 01")
+            dialog._create_collection()
+
+        # 8 collections total with page_size=6 -> "Zzz Nueva" is index 7 -> page 1 (second page)
+        self.assertEqual(dialog._collection_query, "")
+        self.assertEqual(dialog._current_collection_page, 1)
+        self.assertEqual(dialog._collection_page_label.text(), "2 / 2")
+
+    def test_removing_last_collection_on_page_steps_back_to_previous_page(self):
+        seven_collections = {f"Collection {i:02d}" for i in range(1, 8)}
+
+        dialog = CollectionGridDialog(
+            self.books,
+            seven_collections,
+            set(),
+            self.apply_callback,
+        )
+
+        dialog._next_collection_page()
+        self.assertEqual(dialog._current_collection_page, 1)
+
+        dialog._collection_selected("Collection 07", True)
+        with patch(
+            "calibre_plugins.koreader_collections.collection_grid_dialog.QMessageBox.question",
+            return_value=16384,
+        ):
+            dialog._remove_collection()
+
+        self.assertEqual(dialog._current_collection_page, 0)
+        self.assertEqual(dialog._collection_page_label.text(), "1 / 1")
 
 
 if __name__ == "__main__":
