@@ -42,6 +42,8 @@ def _install_calibre_stubs():
 
     calibre_gui2.get_icons = lambda *_args, **_kwargs: None
 
+    calibre_gui2.open_url = lambda *_args, **_kwargs: None
+
     class DummyActionSignal:
         def __init__(self):
             self.callback = None
@@ -162,6 +164,12 @@ def _install_calibre_stubs():
     qt_core.QMessageBox = DummyQtWidget
     qt_core.QScrollArea = DummyQtWidget
 
+    class QUrl:
+        def __init__(self, url: str = ""):
+            self.url = url
+
+    qt_core.QUrl = QUrl
+
     class QDialogButtonBox:
         class ButtonRole:
             AcceptRole = 0
@@ -191,8 +199,8 @@ def _install_calibre_stubs():
     )
     sys.modules.setdefault("calibre.utils.config", calibre_utils_config)
     sys.modules.setdefault("calibre.constants", calibre_constants)
-    sys.modules.setdefault("qt", qt)
-    sys.modules.setdefault("qt.core", qt_core)
+    sys.modules["qt"] = qt
+    sys.modules["qt.core"] = qt_core
 
 
 _install_calibre_stubs()
@@ -3136,7 +3144,7 @@ class TestSyncCollections(unittest.TestCase):
             return_value=None,
         )
 
-        menu = types.SimpleNamespace()
+        menu = types.SimpleNamespace(addSeparator=lambda: None)
 
         qaction = types.SimpleNamespace(
             setIcon=unittest.mock.Mock(),
@@ -3183,13 +3191,14 @@ class TestSyncCollections(unittest.TestCase):
 
         self.assertEqual(
             plugin.create_menu_action.call_count,
-            2,
+            3,
         )
 
         plugin.create_menu_action.assert_any_call(
             menu,
             "open_collection_grid",
             "Edit collections",
+            icon=None,
             triggered=plugin.open_collection_grid,
         )
 
@@ -3197,7 +3206,16 @@ class TestSyncCollections(unittest.TestCase):
             menu,
             "force_get_collections",
             "Force GET collections",
+            icon=None,
             triggered=plugin.force_get_collections,
+        )
+
+        plugin.create_menu_action.assert_any_call(
+            menu,
+            "open_help",
+            "Help",
+            icon=None,
+            triggered=plugin.open_help,
         )
 
         del action_module.get_icons
@@ -3624,6 +3642,29 @@ class TestSyncCollections(unittest.TestCase):
                 "koreader_collections_empty": ["Ciencia"],
             },
         )
+
+    @patch(
+        "calibre_plugins.koreader_collections.action.open_url",
+    )
+    def test_open_help_opens_repository_url(
+        self,
+        mock_open_url,
+    ):
+        class DummyQUrl:
+            def __init__(self, url: str = ""):
+                self.url = url
+
+        fake_qt_core = types.SimpleNamespace(QUrl=DummyQUrl)
+
+        with patch.dict(sys.modules, {"qt.core": fake_qt_core}):
+            plugin = KOReaderCollections.__new__(
+                KOReaderCollections,
+            )
+            plugin.open_help()
+
+        mock_open_url.assert_called_once()
+        called_qurl = mock_open_url.call_args.args[0]
+        self.assertEqual(called_qurl.url, "https://github.com/robtekky/koco")
 
 
 if __name__ == "__main__":

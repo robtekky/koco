@@ -1,6 +1,7 @@
-from calibre.gui2 import error_dialog, info_dialog
+from calibre.gui2 import error_dialog, info_dialog, open_url
 from calibre.gui2.actions import InterfaceAction
 from calibre.gui2.device import device_signals
+from qt.core import QIcon
 
 from .calibre_state import (
     COLLECTION_COLUMN_KEY,
@@ -28,6 +29,8 @@ from .sync_state import (
     build_sync_update,
     rebase_calibre_collections,
 )
+
+HELP_URL = "https://github.com/robtekky/koco"
 
 
 class KOReaderCollections(InterfaceAction):
@@ -92,6 +95,7 @@ class KOReaderCollections(InterfaceAction):
             menu,
             "open_collection_grid",
             "Edit collections",
+            icon=QIcon.ic("edit_input.png"),
             triggered=self.open_collection_grid,
         )
 
@@ -99,7 +103,18 @@ class KOReaderCollections(InterfaceAction):
             menu,
             "force_get_collections",
             "Force GET collections",
+            icon=QIcon.ic("view-refresh.png"),
             triggered=self.force_get_collections,
+        )
+
+        menu.addSeparator()
+
+        self.create_menu_action(
+            menu,
+            "open_help",
+            "Help",
+            icon=QIcon.ic("help.png"),
+            triggered=self.open_help,
         )
 
     def _ensure_collection_column(self, db) -> bool:
@@ -345,6 +360,11 @@ class KOReaderCollections(InterfaceAction):
                 ),
                 show=True,
             )
+
+    def open_help(self) -> None:
+        from qt.core import QUrl
+
+        open_url(QUrl(HELP_URL))
 
     def open_collection_grid(self) -> None:
         device = get_koreader_device(

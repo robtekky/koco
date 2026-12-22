@@ -78,3 +78,10 @@ class QMessageBox:
 class QInputDialog:
     @staticmethod
     def getText(parent: Any, title: str, label: str) -> tuple[str, bool]: ...
+
+class QUrl:
+    def __init__(self, url: str = "") -> None: ...
+
+class QIcon:
+    @staticmethod
+    def ic(name: str) -> Any: ...
